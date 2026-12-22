@@ -252,9 +252,12 @@ function morphKey(speciesId: SpeciesId, morph: MorphId): string {
   return `${speciesId}:${morph}`;
 }
 
-/** Whether a cage item carries an unconsumed bonus claim. At most
- *  one bonus-priced insect per species rides in the cage: while
- *  one is in there, further catches of that species are repeats. */
+/** Whether a cage item carries an unconsumed bonus claim. Claims
+ *  are per species for the first-record bonus and per morph for
+ *  the new/rare-morph bonus (v0.5.3): a first-record carrier in
+ *  the cage blocks another first-record price for its species,
+ *  but a different morph caught alongside it still earns its own
+ *  morph bonus. Only a same-morph bonus carrier blocks that. */
 function hasBonusClaim(item: CageItem): boolean {
   return item.isNewSpecies || item.isNewMorph || item.isRareMorph;
 }
@@ -651,15 +654,28 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       const prior = save.captures.filter(
         (c) => c.speciesId === args.speciesId,
       );
-      const bonusInCage = save.cage.some(
-        (c) => c.speciesId === args.speciesId && hasBonusClaim(c),
+      // Species and morph claims are judged separately (v0.5.3):
+      // a first-record carrier in the cage blocks only the species
+      // bonus, so a different morph caught while it rides along
+      // still earns its morph bonus. The morph bonus is blocked
+      // only by a bonus carrier of the same morph.
+      const speciesBonusInCage = save.cage.some(
+        (c) => c.speciesId === args.speciesId && c.isNewSpecies,
       );
+      const morphBonusInCage =
+        args.morph != null &&
+        save.cage.some(
+          (c) =>
+            c.speciesId === args.speciesId &&
+            c.morph === args.morph &&
+            hasBonusClaim(c),
+        );
       const isNewSpecies =
-        !bonusInCage && !save.bonusSpecies.includes(args.speciesId);
+        !speciesBonusInCage && !save.bonusSpecies.includes(args.speciesId);
       const morphUnrecorded =
         args.morph != null &&
         !save.bonusMorphs.includes(morphKey(args.speciesId, args.morph));
-      const isNewMorph = !bonusInCage && morphUnrecorded;
+      const isNewMorph = !morphBonusInCage && morphUnrecorded;
       const isRareMorph =
         isNewMorph &&
         (args.morph === "longwing" || args.morph === "melanic");
@@ -797,8 +813,10 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       // is also what puts the insect in the zukan. A first-record
       // carrier consumes its species (and its morph, so the same
       // morph does not pay again); a morph-bonus carrier consumes
-      // only its morph. Repeat-priced insects consume nothing, so
-      // a bonus whose carrier was eaten/released stays pending.
+      // only its morph — recording one morph never consumes a
+      // different morph's pending bonus. Repeat-priced insects
+      // consume nothing, so a bonus whose carrier was
+      // eaten/released stays pending.
       // Both cages are recorded together.
       const cageIds = new Set(save.cage.map((c) => c.captureId));
       for (const capture of save.captures) {

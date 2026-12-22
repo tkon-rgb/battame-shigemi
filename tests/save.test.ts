@@ -90,18 +90,23 @@ describe("static save store", () => {
     expect(first.cage).toHaveLength(1);
 
     const again = catchOne(store, "suzumushi", 17, "normal");
-    // A bonus carrier of this species is already in the cage, so
-    // the second catch is repeat-priced even though its morph is
-    // new; the morph bonus stays pending until actually recorded.
+    // The first-record carrier (longwing) is still in the cage,
+    // but morph claims are per morph (v0.5.3): this different
+    // morph earns its own new-morph bonus, base 40 x3.
     expect(again.points).toMatchObject({
+      recordPoints: 120,
+      isNewSpecies: false,
+      isNewMorph: true,
+    });
+
+    const repeat = catchOne(store, "suzumushi", 17, "normal");
+    // Same morph as the bonus carrier already in the cage:
+    // plain repeat of a high-base species, 2 points.
+    expect(repeat.points).toMatchObject({
       recordPoints: 2,
       isNewSpecies: false,
       isNewMorph: false,
     });
-
-    const repeat = catchOne(store, "suzumushi", 17, "normal");
-    // Plain repeat of a high-base species: 2 points.
-    expect(repeat.points.recordPoints).toBe(2);
 
     // Cage survives a reload; unrecorded catches are not in the
     // zukan yet.
@@ -110,31 +115,76 @@ describe("static save store", () => {
     expect(reloaded.listCaptures({ limit: 500 }).captures).toEqual([]);
 
     const result = reloaded.recordCage();
-    expect(result.total).toBe(204);
+    // 200 (first record) + 120 (new morph) + 2 (repeat).
+    expect(result.total).toBe(322);
     // Recording at home is what puts them in the zukan.
     expect(
       reloaded.listCaptures({ limit: 500 }).captures.map((c) => c.id),
     ).toEqual([repeat.capture.id, again.capture.id, first.capture.id]);
     expect(result.recorded).toEqual([
-      { speciesId: "suzumushi", count: 3, points: 204 },
+      { speciesId: "suzumushi", count: 3, points: 322 },
     ]);
-    expect(result.wallet.points).toBe(204);
+    expect(result.wallet.points).toBe(322);
     expect(reloaded.getCage().cage).toEqual([]);
     // Recording an empty cage pays nothing.
     expect(reloaded.recordCage().total).toBe(0);
 
-    // The normal-morph bonus was never recorded (its carrier was
-    // repeat-priced), so it pays now: base 40 x3.
-    const morphBonus = catchOne(reloaded, "suzumushi", 17, "normal");
-    expect(morphBonus.points).toMatchObject({
-      recordPoints: 120,
+    // Both morph bonuses were consumed by recording, so both the
+    // normal morph and the rare morph are repeats now.
+    expect(recordOne(reloaded, "suzumushi", 17, "normal").points.recordPoints).toBe(2);
+    expect(recordOne(reloaded, "suzumushi", 17, "longwing").points.recordPoints).toBe(2);
+  });
+
+  it("pays a morph bonus caught alongside the first-record carrier", () => {
+    const store = createSaveStore(memoryStorage());
+    // First record (green) rides in the cage: base 14 x5.
+    const first = catchOne(store, "shoryo", 60, "green");
+    expect(first.points).toMatchObject({
+      recordPoints: 70,
+      isNewSpecies: true,
+    });
+    // A different morph caught before recording still earns its
+    // new-morph bonus: base 14 x3 (v0.5.3).
+    const brown = catchOne(store, "shoryo", 58, "brown");
+    expect(brown.points).toMatchObject({
+      recordPoints: 42,
       isNewSpecies: false,
       isNewMorph: true,
     });
-    reloaded.recordCage();
-    // Once recorded, both the morph and the rare morph are repeats.
-    expect(recordOne(reloaded, "suzumushi", 17, "normal").points.recordPoints).toBe(2);
-    expect(recordOne(reloaded, "suzumushi", 17, "longwing").points.recordPoints).toBe(2);
+    // The same morph again is a repeat while its bonus carrier
+    // is in the cage.
+    expect(catchOne(store, "shoryo", 55, "brown").points).toMatchObject({
+      recordPoints: 1,
+      isNewMorph: false,
+    });
+    // Recording pays all three and consumes both morph bonuses.
+    expect(store.recordCage().total).toBe(113);
+    expect(recordOne(store, "shoryo", 60, "green").points.recordPoints).toBe(1);
+    expect(recordOne(store, "shoryo", 58, "brown").points.recordPoints).toBe(1);
+
+    // A rare morph caught alongside a first-record carrier earns
+    // the rare-morph bonus: base 14 x5.
+    catchOne(store, "himegisu", 25, "green");
+    const rare = catchOne(store, "himegisu", 27, "longwing");
+    expect(rare.points).toMatchObject({
+      recordPoints: 70,
+      isNewSpecies: false,
+      isNewMorph: true,
+      isRareMorph: true,
+    });
+    expect(store.recordCage().total).toBe(140);
+
+    // Recording the first-record carrier does not consume a
+    // different morph's pending bonus: the brown caught (and
+    // released on the card) before recording still pays after.
+    catchOne(store, "kusakiri", 45, "green");
+    recordOne(store, "kusakiri", 44, "brown"); // released, not caged
+    store.recordCage();
+    expect(catchOne(store, "kusakiri", 44, "brown").points).toMatchObject({
+      recordPoints: 72, // base 24 x3
+      isNewSpecies: false,
+      isNewMorph: true,
+    });
   });
 
   it("pays the base points on every tenth capture of a species", () => {
