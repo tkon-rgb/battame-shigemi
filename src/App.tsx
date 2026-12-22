@@ -23,6 +23,9 @@ import {
   type SpeciesId,
 } from "./species";
 import {
+
+/** Shown on the title screen; bump on every published change. */
+const APP_VERSION = "0.2.0";
   TOOL_DEFS,
   TOOL_ORDER,
   nextTool,
@@ -827,6 +830,9 @@ export function App() {
                 >
                   セーブデータをリセット
                 </button>
+                <p className="mt-2 text-[11px] text-[#8f96b8] drop-shadow-[0_1px_6px_rgba(20,26,51,0.9)]">
+                  v{APP_VERSION}
+                </p>
               </div>
             </div>
           </div>
