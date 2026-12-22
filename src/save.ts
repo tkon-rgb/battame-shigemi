@@ -52,7 +52,11 @@ interface StoredWallet {
 }
 
 /** One insect riding in the cage, with its sale price fixed at
- *  capture time (novelty is judged against the records then). */
+ *  capture time. The novelty flags mark a bonus claim (first
+ *  record / new morph / rare morph): the claim is only consumed
+ *  when an insect carrying it is actually sold, so an eaten,
+ *  released or swapped-out bonus carrier leaves the bonus for
+ *  the next catch of that species / morph (v0.3.2). */
 export interface CageItem {
   captureId: number;
   speciesId: SpeciesId;
@@ -116,6 +120,13 @@ interface StoredSave {
   /** Eaten cage-mates not yet shown in the cage panel;
    *  absent in pre-v0.3.1 saves. */
   eaten: EatenNotice[];
+  /** Species whose first-record bonus has been sold (consumed).
+   *  Absent in pre-v0.3.2 saves; parseSave then derives it from
+   *  the capture records so old bonuses are not paid twice. */
+  soldSpecies: SpeciesId[];
+  /** Morphs whose new/rare-morph bonus has been sold, as
+   *  `${speciesId}:${morph}` keys. Same migration as above. */
+  soldMorphs: string[];
 }
 
 /** The slice of the Web Storage API this module needs (testable). */
@@ -134,6 +145,8 @@ function freshSave(): StoredSave {
     nextCaptureId: 1,
     cage: [],
     eaten: [],
+    soldSpecies: [],
+    soldMorphs: [],
   };
 }
 
@@ -185,6 +198,17 @@ function isEatenNotice(value: unknown): value is EatenNotice {
   return typeof c.captureId === "number" && typeof c.speciesId === "string";
 }
 
+function morphKey(speciesId: SpeciesId, morph: MorphId): string {
+  return `${speciesId}:${morph}`;
+}
+
+/** Whether a cage item carries an unconsumed bonus claim. At most
+ *  one bonus-priced insect per species rides in the cage: while
+ *  one is in there, further catches of that species are repeats. */
+function hasBonusClaim(item: CageItem): boolean {
+  return item.isNewSpecies || item.isNewMorph || item.isRareMorph;
+}
+
 /** Parse a stored save, tolerating missing or damaged fields. */
 function parseSave(raw: string | null): StoredSave {
   if (!raw) return freshSave();
@@ -222,6 +246,40 @@ function parseSave(raw: string | null): StoredSave {
     const eaten = Array.isArray(parsed.eaten)
       ? parsed.eaten.filter(isEatenNotice)
       : [];
+    // Pre-v0.3.2 saves have no sold registry. Their captures were
+    // already paid (pre-v0.3.0) or judged novel at capture time,
+    // so treat every recorded species/morph as sold — except a
+    // bonus claim still riding in the cage, which stays pending
+    // and carries over if that insect is eaten or released.
+    const pendingSpecies = new Set(
+      cage.filter((c) => c.isNewSpecies).map((c) => c.speciesId),
+    );
+    const pendingMorphs = new Set(
+      cage
+        .filter((c) => hasBonusClaim(c) && c.morph != null)
+        .map((c) => morphKey(c.speciesId, c.morph as MorphId)),
+    );
+    const soldSpecies = Array.isArray(parsed.soldSpecies)
+      ? parsed.soldSpecies.filter(
+          (v): v is SpeciesId => typeof v === "string",
+        )
+      : [
+          ...new Set(
+            captures
+              .map((c) => c.speciesId)
+              .filter((id) => !pendingSpecies.has(id)),
+          ),
+        ];
+    const soldMorphs = Array.isArray(parsed.soldMorphs)
+      ? parsed.soldMorphs.filter((v): v is string => typeof v === "string")
+      : [
+          ...new Set(
+            captures
+              .filter((c) => c.morph != null)
+              .map((c) => morphKey(c.speciesId, c.morph as MorphId))
+              .filter((key) => !pendingMorphs.has(key)),
+          ),
+        ];
     return {
       version: 1,
       captures,
@@ -230,6 +288,8 @@ function parseSave(raw: string | null): StoredSave {
       nextCaptureId,
       cage,
       eaten,
+      soldSpecies,
+      soldMorphs,
     };
   } catch {
     // A damaged entry cannot be recovered; start fresh rather than
@@ -347,17 +407,29 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     recordCapture(args) {
       const save = load();
       ensureWallet(save);
-      // Novelty is judged against the records before this catch,
-      // and the sale price is fixed now even though points are
-      // only paid when the cage is sold at home.
+      // The sale price is fixed now, but a novelty bonus is only
+      // consumed when an insect carrying it is actually sold:
+      // novelty for pricing is judged against what has been sold
+      // (plus a bonus carrier already in the cage), not against
+      // the zukan records. An eaten/released/swapped-out bonus
+      // carrier therefore leaves the bonus for the next catch.
+      // The repeat count (incl. the every-tenth bonus) still
+      // follows capture numbers.
       const prior = save.captures.filter(
         (c) => c.speciesId === args.speciesId,
       );
-      const isNewSpecies = prior.length === 0;
-      const isNewMorph =
-        args.morph != null && !prior.some((c) => c.morph === args.morph);
+      const bonusInCage = save.cage.some(
+        (c) => c.speciesId === args.speciesId && hasBonusClaim(c),
+      );
+      const isNewSpecies =
+        !bonusInCage && !save.soldSpecies.includes(args.speciesId);
+      const morphUnsold =
+        args.morph != null &&
+        !save.soldMorphs.includes(morphKey(args.speciesId, args.morph));
+      const isNewMorph = !bonusInCage && morphUnsold;
       const isRareMorph =
-        args.morph === "longwing" || args.morph === "melanic";
+        isNewMorph &&
+        (args.morph === "longwing" || args.morph === "melanic");
       const base = SPECIES_POINTS[args.speciesId] ?? 10;
       const catchNumber = prior.length + 1;
       const sellPoints = isNewSpecies
@@ -471,6 +543,28 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         row.count += 1;
         row.points += item.sellPoints;
         bySpecies.set(item.speciesId, row);
+      }
+      // Selling is what consumes a bonus claim. A first-record
+      // carrier consumes its species (and its morph, so the same
+      // morph does not pay again); a morph-bonus carrier consumes
+      // only its morph. Repeat-priced insects consume nothing, so
+      // a bonus whose carrier was eaten/released stays pending.
+      for (const item of save.cage) {
+        if (item.isNewSpecies) {
+          if (!save.soldSpecies.includes(item.speciesId)) {
+            save.soldSpecies.push(item.speciesId);
+          }
+          if (item.morph != null) {
+            const key = morphKey(item.speciesId, item.morph);
+            if (!save.soldMorphs.includes(key)) save.soldMorphs.push(key);
+          }
+        } else if (
+          (item.isNewMorph || item.isRareMorph) &&
+          item.morph != null
+        ) {
+          const key = morphKey(item.speciesId, item.morph);
+          if (!save.soldMorphs.includes(key)) save.soldMorphs.push(key);
+        }
       }
       save.cage = [];
       wallet.points += total;

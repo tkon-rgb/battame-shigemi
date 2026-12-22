@@ -72,11 +72,13 @@ describe("static save store", () => {
     expect(first.cage).toHaveLength(1);
 
     const again = catchOne(store, "suzumushi", 17, "normal");
-    // New morph of a recorded species: base 40 x3.
+    // A bonus carrier of this species is already in the cage, so
+    // the second catch is repeat-priced even though its morph is
+    // new; the morph bonus stays pending until actually sold.
     expect(again.points).toMatchObject({
-      sellPoints: 120,
+      sellPoints: 2,
       isNewSpecies: false,
-      isNewMorph: true,
+      isNewMorph: false,
     });
 
     const repeat = catchOne(store, "suzumushi", 17, "normal");
@@ -91,14 +93,27 @@ describe("static save store", () => {
     ).toEqual([repeat.capture.id, again.capture.id, first.capture.id]);
 
     const sold = reloaded.sellCage();
-    expect(sold.total).toBe(322);
+    expect(sold.total).toBe(204);
     expect(sold.sold).toEqual([
-      { speciesId: "suzumushi", count: 3, points: 322 },
+      { speciesId: "suzumushi", count: 3, points: 204 },
     ]);
-    expect(sold.wallet.points).toBe(322);
+    expect(sold.wallet.points).toBe(204);
     expect(reloaded.getCage().cage).toEqual([]);
     // Selling an empty cage pays nothing.
     expect(reloaded.sellCage().total).toBe(0);
+
+    // The normal-morph bonus was never sold (its carrier was
+    // repeat-priced), so it pays now: base 40 x3.
+    const morphBonus = catchOne(reloaded, "suzumushi", 17, "normal");
+    expect(morphBonus.points).toMatchObject({
+      sellPoints: 120,
+      isNewSpecies: false,
+      isNewMorph: true,
+    });
+    reloaded.sellCage();
+    // Once sold, both the morph and the rare morph are repeats.
+    expect(recordOne(reloaded, "suzumushi", 17, "normal").points.sellPoints).toBe(2);
+    expect(recordOne(reloaded, "suzumushi", 17, "longwing").points.sellPoints).toBe(2);
   });
 
   it("pays the base points on every tenth capture of a species", () => {
@@ -124,11 +139,12 @@ describe("static save store", () => {
     // The zukan record stays, and there is nothing to sell.
     expect(store.listCaptures({ limit: 500 }).captures).toHaveLength(1);
     expect(store.sellCage().total).toBe(0);
-    // Novelty was judged at capture: the next onbu is a repeat.
+    // The bonus is consumed only by selling: released on the
+    // card, it carries over to the next onbu at full price.
     const next = recordOne(store, "onbu", 25);
     expect(next.points).toMatchObject({
-      sellPoints: 1,
-      isNewSpecies: false,
+      sellPoints: 40,
+      isNewSpecies: true,
     });
   });
 
@@ -169,6 +185,11 @@ describe("static save store", () => {
       captureId: extra.cageItem.captureId,
     });
     expect(after.cage).toHaveLength(4);
+    // The emma swapped out above still carries its unsold bonus.
+    expect(recordOne(store, "emma").points).toMatchObject({
+      sellPoints: 60,
+      isNewSpecies: true,
+    });
   });
 
   it("a carnivore sometimes eats a smaller cage-mate, silently", () => {
@@ -229,6 +250,115 @@ describe("static save store", () => {
       "onbu",
     ]);
     expect(createSaveStore(storage).consumeEatenNotices().eaten).toEqual([]);
+  });
+
+
+  it("carries the first-record bonus over when the carrier is eaten", () => {
+    const store = createSaveStore(memoryStorage());
+    catchOne(store, "kirigirisu", 35);
+    const first = catchOne(store, "onbu", 25);
+    expect(first.points.sellPoints).toBe(40);
+    store.tickCagePredation({ random: () => 0 });
+    expect(store.getCage().cage.map((c) => c.speciesId)).toEqual([
+      "kirigirisu",
+    ]);
+    // Eaten before selling: the next onbu earns the bonus again.
+    const next = recordOne(store, "onbu", 25);
+    expect(next.points).toMatchObject({
+      sellPoints: 40,
+      isNewSpecies: true,
+    });
+    // And once that one is sold, the bonus is gone.
+    store.addToCage({ item: next.cageItem });
+    store.sellCage();
+    expect(recordOne(store, "onbu", 25).points.sellPoints).toBe(1);
+  });
+
+  it("carries morph and rare-morph bonuses until they are sold", () => {
+    const store = createSaveStore(memoryStorage());
+    // Sell the species bonus with the green morph.
+    catchOne(store, "shoryo", 40, "green");
+    store.sellCage();
+    // Brown morph bonus, released from the cage unsold...
+    const brown = catchOne(store, "shoryo", 40, "brown");
+    expect(brown.points).toMatchObject({
+      sellPoints: 42,
+      isNewMorph: true,
+    });
+    store.releaseCageItem({ captureId: brown.capture.id });
+    // ...so the next brown earns it again; after selling, repeats.
+    const brownAgain = catchOne(store, "shoryo", 40, "brown");
+    expect(brownAgain.points.sellPoints).toBe(42);
+    store.sellCage();
+    expect(recordOne(store, "shoryo", 40, "brown").points.sellPoints).toBe(1);
+    expect(recordOne(store, "shoryo", 40, "green").points.sellPoints).toBe(1);
+
+    // Rare morph: released on the card, then re-earned and sold.
+    catchOne(store, "suzumushi", 17, "normal");
+    store.sellCage();
+    const rare = recordOne(store, "suzumushi", 17, "longwing");
+    expect(rare.points).toMatchObject({
+      sellPoints: 200,
+      isRareMorph: true,
+    });
+    const rareAgain = catchOne(store, "suzumushi", 17, "longwing");
+    expect(rareAgain.points.sellPoints).toBe(200);
+    store.sellCage();
+    expect(recordOne(store, "suzumushi", 17, "longwing").points.sellPoints).toBe(2);
+  });
+
+  it("keeps a bonus pending in a pre-v0.3.2 cage across migration", () => {
+    const oldSave = (storage: SaveStorage) =>
+      storage.setItem(
+        SAVE_KEY,
+        JSON.stringify({
+          version: 1,
+          captures: [
+            {
+              id: 1,
+              speciesId: "emma",
+              sizeMm: 25,
+              sex: "male",
+              morph: null,
+              habitat: "草地",
+              gameTime: "20:00",
+              caughtAt: "2026-08-05T00:00:00.000Z",
+            },
+          ],
+          wallet: { points: 0, ownedTool: "hand", equippedTool: "hand" },
+          dayOfYear: 217,
+          nextCaptureId: 2,
+          cage: [
+            {
+              captureId: 1,
+              speciesId: "emma",
+              sizeMm: 25,
+              sex: "male",
+              morph: null,
+              sellPoints: 60,
+              isNewSpecies: true,
+              isNewMorph: false,
+              isRareMorph: false,
+            },
+          ],
+          eaten: [],
+        }),
+      );
+    // Released after migration: the bonus carries to the next catch.
+    const storage = memoryStorage();
+    oldSave(storage);
+    const store = createSaveStore(storage);
+    store.releaseCageItem({ captureId: 1 });
+    expect(recordOne(store, "emma", 25).points).toMatchObject({
+      sellPoints: 60,
+      isNewSpecies: true,
+    });
+    // Sold after migration: consumed, next catch is a repeat.
+    const storage2 = memoryStorage();
+    oldSave(storage2);
+    const store2 = createSaveStore(storage2);
+    expect(store2.sellCage().total).toBe(60);
+    expect(recordOne(store2, "emma", 25).points.sellPoints).toBe(1);
   });
 
   it("buys and equips tools at the new prices", () => {
@@ -295,6 +425,12 @@ describe("static save store", () => {
     });
     expect(store.getCage().cage).toEqual([]);
     expect(store.getProgress().dayOfYear).toBe(240);
+    // Migration: a species recorded before the sold registry
+    // existed counts as sold, so its bonus is not paid twice.
+    expect(recordOne(store, "emma", 25).points).toMatchObject({
+      sellPoints: 1,
+      isNewSpecies: false,
+    });
   });
 
   it("grants the net when records exist before any wallet", () => {

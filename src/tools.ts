@@ -118,6 +118,8 @@ export function nextTool(owned: ToolId): ToolDef | null {
  * トノサマバッタ the most. Since v0.3.0 points are paid when the
  * cage is sold at home, not on capture, and the multipliers below
  * make first records the income: repeats pay almost nothing.
+ * A novelty bonus is consumed only when sold; if its carrier is
+ * eaten, released or swapped out, the next catch earns it again.
  */
 export const SPECIES_POINTS: Record<string, number> = {
   kirigirisu: 24,
@@ -166,5 +168,6 @@ export const SPECIES_POINTS: Record<string, number> = {
 export const NEW_SPECIES_MULTIPLIER = 5;
 /** Sale multiplier for a new morph of an already-recorded species. */
 export const NEW_MORPH_MULTIPLIER = 3;
-/** Sale multiplier for a rare morph （長翅型・黒化型）, new or not. */
+/** Sale multiplier for a rare morph （長翅型・黒化型） whose bonus
+ *  has not been sold yet. */
 export const RARE_MORPH_MULTIPLIER = 5;
