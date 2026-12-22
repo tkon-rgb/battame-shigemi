@@ -105,6 +105,83 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
 
 export const TOOL_ORDER: ToolId[] = ["hand", "net", "longnet"];
 
+/** Always-on purchases: exploration gear, extra cage space and the
+ *  field guides. Unlike hand/net/longnet they are never equipped
+ *  or swapped; owning one simply opens what it opens. */
+export type ItemId =
+  | "guideBasic"
+  | "gloves"
+  | "boots"
+  | "cage2"
+  | "headlamp"
+  | "cageExpand"
+  | "guideAdvanced";
+
+export interface ItemDef {
+  id: ItemId;
+  name: string;
+  price: number;
+  description: string;
+  /** Item that must be owned first, if any. */
+  requires?: ItemId;
+}
+
+export const ITEM_DEFS: Record<ItemId, ItemDef> = {
+  guideBasic: {
+    id: "guideBasic",
+    name: "フィールドガイド入門",
+    price: 400,
+    description: "未記録種の季節と時間帯が図鑑で見える。",
+  },
+  gloves: {
+    id: "gloves",
+    name: "手袋",
+    price: 500,
+    description: "石と倒木をめくれる。",
+  },
+  boots: {
+    id: "boots",
+    name: "長靴",
+    price: 500,
+    description: "水田と川辺に入れる。",
+  },
+  cage2: {
+    id: "cage2",
+    name: "虫かご2個目",
+    price: 500,
+    description: "カゴが2個になる。分けて入れられる。",
+  },
+  headlamp: {
+    id: "headlamp",
+    name: "ヘッドライト",
+    price: 750,
+    description: "夜、足元と前方を照らす。",
+  },
+  cageExpand: {
+    id: "cageExpand",
+    name: "虫かご拡張",
+    price: 900,
+    description: "各カゴが10匹まで入る。",
+  },
+  guideAdvanced: {
+    id: "guideAdvanced",
+    name: "フィールドガイド上級",
+    price: 1050,
+    description: "未記録種の生息地と鳴き声が図鑑で分かる。",
+    requires: "guideBasic",
+  },
+};
+
+export const ITEM_ORDER: ItemId[] = [
+  "guideBasic",
+  "gloves",
+  "boots",
+  "cage2",
+  "headlamp",
+  "cageExpand",
+  "guideAdvanced",
+];
+
 /** The next tool to buy after `owned`, or null when fully equipped. */
 export function nextTool(owned: ToolId): ToolDef | null {
   const next = TOOL_ORDER[TOOL_DEFS[owned].tier + 1];

@@ -8,14 +8,18 @@
 // has its own separate save, and clearing site data deletes it.
 
 import {
+  ITEM_DEFS,
+  ITEM_ORDER,
   NEW_MORPH_MULTIPLIER,
   NEW_SPECIES_MULTIPLIER,
   RARE_MORPH_MULTIPLIER,
   SPECIES_POINTS,
   TOOL_DEFS,
-  nextTool,
+  type ItemId,
   type ToolId,
 } from "./tools";
+
+export type { ItemId } from "./tools";
 import type { MorphId, SpeciesId } from "./species";
 
 export const SAVE_KEY = "battame-shigemi:save:v1";
@@ -40,10 +44,31 @@ export interface Capture {
   recorded: boolean;
 }
 
+export type OwnedItems = Record<ItemId, boolean>;
+export type OwnedTools = Record<"net" | "longnet", boolean>;
+
+export function emptyOwnedItems(): OwnedItems {
+  return {
+    guideBasic: false,
+    gloves: false,
+    boots: false,
+    cage2: false,
+    headlamp: false,
+    cageExpand: false,
+    guideAdvanced: false,
+  };
+}
+
 export interface Wallet {
   points: number;
+  /** Highest catch tool owned (hand < net < longnet), kept for
+   *  older UI/save readers. ownedTools is the detailed state:
+   *  debug mode can toggle net and longnet independently. */
   ownedTool: ToolId;
+  ownedTools: OwnedTools;
   equippedTool: ToolId;
+  /** Always-on purchases (gear, cage, guides). */
+  items: OwnedItems;
   /** True only on the read that created the wallet for a save that
    *  already had captures: the player starts with the net and a
    *  points grant instead of being sent back to bare hands. */
@@ -54,7 +79,9 @@ export interface Wallet {
 interface StoredWallet {
   points: number;
   ownedTool: ToolId;
+  ownedTools: OwnedTools;
   equippedTool: ToolId;
+  items: OwnedItems;
 }
 
 /** One insect riding in the cage, with its record points fixed at
@@ -63,8 +90,14 @@ interface StoredWallet {
  *  when an insect carrying it is actually recorded at home, so an eaten,
  *  released or swapped-out bonus carrier leaves the bonus for
  *  the next catch of that species / morph (v0.3.2). */
+export type CageIndex = 0 | 1;
+
 export interface CageItem {
   captureId: number;
+  /** Which cage it rides in. Absent in pre-v0.5.0 saves (= 0).
+   *  Predation only happens within one cage, so splitting
+   *  carnivores from prey across the two cages keeps prey safe. */
+  cageIndex: CageIndex;
   speciesId: SpeciesId;
   sizeMm: number;
   sex: "male" | "female";
@@ -202,7 +235,8 @@ function isCageItem(value: unknown): value is CageItem {
       typeof c.sellPoints === "number") &&
     typeof c.isNewSpecies === "boolean" &&
     typeof c.isNewMorph === "boolean" &&
-    typeof c.isRareMorph === "boolean"
+    typeof c.isRareMorph === "boolean" &&
+    (c.cageIndex === undefined || c.cageIndex === 0 || c.cageIndex === 1)
   );
 }
 
@@ -233,17 +267,52 @@ function parseSave(raw: string | null): StoredSave {
           .filter(isCapture)
           .map((c) => ({ ...c, recorded: c.recorded ?? true }))
       : [];
-    const wallet =
-      parsed.wallet &&
-      typeof parsed.wallet.points === "number" &&
-      isToolId(parsed.wallet.ownedTool) &&
-      isToolId(parsed.wallet.equippedTool)
-        ? {
-            points: parsed.wallet.points,
-            ownedTool: parsed.wallet.ownedTool,
-            equippedTool: parsed.wallet.equippedTool,
-          }
-        : null;
+    const wallet = ((): StoredWallet | null => {
+      const raw = parsed.wallet as
+        | (Partial<StoredWallet> & { items?: unknown; ownedTools?: unknown })
+        | null
+        | undefined;
+      if (
+        !raw ||
+        typeof raw.points !== "number" ||
+        !isToolId(raw.ownedTool) ||
+        !isToolId(raw.equippedTool)
+      ) {
+        return null;
+      }
+      const rawTools = (raw.ownedTools ?? {}) as Partial<OwnedTools>;
+      const ownedTools: OwnedTools = {
+        // Pre-v0.5.0 saves only had the highest tier: owning the
+        // long net implied owning the net.
+        net:
+          typeof rawTools.net === "boolean"
+            ? rawTools.net
+            : TOOL_DEFS[raw.ownedTool].tier >= 1,
+        longnet:
+          typeof rawTools.longnet === "boolean"
+            ? rawTools.longnet
+            : TOOL_DEFS[raw.ownedTool].tier >= 2,
+      };
+      const rawItems = (raw.items ?? {}) as Partial<OwnedItems>;
+      const items = emptyOwnedItems();
+      for (const id of ITEM_ORDER) items[id] = rawItems[id] === true;
+      const ownedTool: ToolId = ownedTools.longnet
+        ? "longnet"
+        : ownedTools.net
+          ? "net"
+          : "hand";
+      const equippedTool: ToolId =
+        raw.equippedTool === "hand" || ownedTools[raw.equippedTool]
+          ? raw.equippedTool
+          : "hand";
+      return {
+        points: raw.points,
+        ownedTool,
+        ownedTools,
+        equippedTool,
+        items,
+      };
+    })();
     const dayOfYear =
       typeof parsed.dayOfYear === "number" &&
       parsed.dayOfYear >= 190 &&
@@ -266,13 +335,22 @@ function parseSave(raw: string | null): StoredSave {
     const cage: CageItem[] = Array.isArray(parsed.cage)
       ? parsed.cage
           .filter(isCageItem)
-          .slice(0, CAGE_CAPACITY)
+          // Preserve contents even if debug mode later switched a
+          // cage/expansion off: at most 10 per cage can ever exist.
+          .filter(
+            (item, _i, all) =>
+              all
+                .slice(0, all.indexOf(item) + 1)
+                .filter((c) => (c.cageIndex ?? 0) === (item.cageIndex ?? 0))
+                .length <= 10,
+          )
           .map((item) => {
             // Pre-v0.3.7 cage items carry sellPoints instead.
             const legacy = item as CageItem & { sellPoints?: number };
             const { sellPoints: _legacy, ...rest } = legacy;
             return {
               ...rest,
+              cageIndex: item.cageIndex ?? 0,
               recordPoints: item.recordPoints ?? legacy.sellPoints ?? 0,
             };
           })
@@ -351,7 +429,36 @@ function walletView(
   justGranted = false,
   grantPoints = 0,
 ): Wallet {
-  return { ...row, justGranted, grantPoints };
+  return {
+    ...row,
+    ownedTools: { ...row.ownedTools },
+    items: { ...row.items },
+    justGranted,
+    grantPoints,
+  };
+}
+
+function syncOwnedTool(row: StoredWallet): void {
+  row.ownedTool = row.ownedTools.longnet
+    ? "longnet"
+    : row.ownedTools.net
+      ? "net"
+      : "hand";
+  if (row.equippedTool !== "hand" && !row.ownedTools[row.equippedTool]) {
+    row.equippedTool = "hand";
+  }
+}
+
+/** Cages owned (1, or 2 with 虫かご2個目) and capacity per cage
+ *  (5, or 10 with 虫かご拡張). */
+export function cageShape(items: OwnedItems): {
+  cageCount: number;
+  capacity: number;
+} {
+  return {
+    cageCount: items.cage2 ? 2 : 1,
+    capacity: items.cageExpand ? 10 : CAGE_CAPACITY,
+  };
 }
 
 export interface SaveStore {
@@ -367,6 +474,8 @@ export interface SaveStore {
     /** Current cage, unchanged: the catch only enters it if the
      *  player chooses カゴに入れる on the catch card. */
     cage: CageItem[];
+    cageCount: number;
+    capacity: number;
     /** The would-be cage item, price fixed at capture time. */
     cageItem: CageItem;
     points: {
@@ -377,35 +486,53 @@ export interface SaveStore {
       isRareMorph: boolean;
     };
   };
-  getCage(): { cage: CageItem[]; capacity: number };
-  /** Put a caught insect into the cage. When the cage is full,
-   *  replaceCaptureId names the cage-mate to release in exchange;
-   *  without it a full cage throws. */
+  getCage(): { cage: CageItem[]; capacity: number; cageCount: number };
+  /** Put a caught insect into a cage (cageIndex, default 0). When
+   *  that cage is full, replaceCaptureId names the cage-mate in
+   *  the same cage to release in exchange; without it, throws. */
   addToCage(args: {
     item: CageItem;
+    cageIndex?: CageIndex;
     replaceCaptureId?: number;
-  }): { cage: CageItem[] };
+  }): { cage: CageItem[]; capacity: number; cageCount: number };
   /** Eaten cage-mates since the panel was last opened; reading
    *  clears them, so each loss is shown exactly once. */
   consumeEatenNotices(): { eaten: EatenNotice[] };
-  releaseCageItem(args: { captureId: number }): { cage: CageItem[] };
+  releaseCageItem(args: {
+    captureId: number;
+  }): { cage: CageItem[]; capacity: number; cageCount: number };
   /** Record the whole cage at home: zukan entries and points. */
   recordCage(): {
     recorded: { speciesId: SpeciesId; count: number; points: number }[];
     total: number;
     wallet: Wallet;
     cage: CageItem[];
+    capacity: number;
+    cageCount: number;
   };
-  /** One predation roll inside the cage. Returns the cage as it
+  /** One predation roll inside each cage. Returns the cage as it
    *  now stands; the caller must not surface the loss — it is
    *  recorded and shown when the cage panel is next opened. */
-  tickCagePredation(args?: { random?: () => number }): { cage: CageItem[] };
+  tickCagePredation(args?: {
+    random?: () => number;
+  }): { cage: CageItem[]; capacity: number; cageCount: number };
   /** Zukan records only: captures recorded at home. Unrecorded
    *  catches (released, eaten, still in the cage) are not listed. */
   listCaptures(args: { limit: number }): { captures: Capture[] };
   getWallet(): { wallet: Wallet };
   buyTool(args: { tool: "net" | "longnet" }): { wallet: Wallet };
   equipTool(args: { tool: ToolId }): { wallet: Wallet };
+  /** Buy an always-on item (gear / cage / guide). */
+  buyItem(args: { item: ItemId }): { wallet: Wallet };
+  /** Debug mode only: toggle any ownership without paying.
+   *  The changed state persists into normal mode. */
+  debugSetOwnership(args: {
+    tool?: "net" | "longnet";
+    item?: ItemId;
+    owned: boolean;
+  }): { wallet: Wallet };
+  /** Debug mode only: grant points (default +10000). */
+  debugAddPoints(args?: { amount?: number }): { wallet: Wallet };
   getProgress(): { dayOfYear: number; clockMin: number; debugMode: boolean };
   setProgress(args: {
     dayOfYear?: number;
@@ -458,7 +585,9 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     save.wallet = {
       points: grantPoints,
       ownedTool: hasRecords ? "net" : "hand",
+      ownedTools: { net: hasRecords, longnet: false },
       equippedTool: hasRecords ? "net" : "hand",
+      items: emptyOwnedItems(),
     };
     return { row: save.wallet, justGranted: hasRecords, grantPoints };
   }
@@ -523,6 +652,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       // picks カゴに入れる (or 入れ替える when full) on the card.
       const cageItem: CageItem = {
         captureId: capture.id,
+        cageIndex: 0,
         speciesId: args.speciesId,
         sizeMm: args.sizeMm,
         sex: args.sex,
@@ -533,42 +663,52 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         isRareMorph,
       };
       persist(save);
+      const shape = cageShape(save.wallet?.items ?? emptyOwnedItems());
       return {
         capture,
         cage: [...save.cage],
+        cageCount: shape.cageCount,
+        capacity: shape.capacity,
         cageItem,
         points: { recordPoints, isNewSpecies, isNewMorph, isRareMorph },
       };
     },
 
     getCage() {
-      return { cage: [...load().cage], capacity: CAGE_CAPACITY };
+      const save = load();
+      const shape = cageShape(save.wallet?.items ?? emptyOwnedItems());
+      return { cage: [...save.cage], ...shape };
     },
 
     addToCage(args) {
       const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const shape = cageShape(wallet.items);
       if (!isCageItem(args.item)) {
         throw new Error("かごに入れられませんでした");
       }
-      if (save.cage.some((c) => c.captureId === args.item.captureId)) {
-        return { cage: [...save.cage] };
+      const cageIndex = args.cageIndex ?? args.item.cageIndex ?? 0;
+      if (cageIndex >= shape.cageCount) {
+        throw new Error("そのカゴは持っていない");
       }
-      if (save.cage.length >= CAGE_CAPACITY) {
-        const replaced = save.cage.some(
+      if (save.cage.some((c) => c.captureId === args.item.captureId)) {
+        return { cage: [...save.cage], ...shape };
+      }
+      const inCage = save.cage.filter((c) => c.cageIndex === cageIndex);
+      if (inCage.length >= shape.capacity) {
+        const replaced = inCage.some(
           (c) => c.captureId === args.replaceCaptureId,
         );
         if (!replaced) {
-          throw new Error(
-            "かごがいっぱい",
-          );
+          throw new Error("かごがいっぱい");
         }
         save.cage = save.cage.filter(
           (c) => c.captureId !== args.replaceCaptureId,
         );
       }
-      save.cage.push({ ...args.item });
+      save.cage.push({ ...args.item, cageIndex });
       persist(save);
-      return { cage: [...save.cage] };
+      return { cage: [...save.cage], ...shape };
     },
 
     consumeEatenNotices() {
@@ -583,14 +723,16 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
 
     releaseCageItem(args) {
       const save = load();
+      const shape = cageShape(save.wallet?.items ?? emptyOwnedItems());
       save.cage = save.cage.filter((c) => c.captureId !== args.captureId);
       persist(save);
-      return { cage: [...save.cage] };
+      return { cage: [...save.cage], ...shape };
     },
 
     recordCage() {
       const save = load();
       const { row: wallet } = ensureWallet(save);
+      const shape = cageShape(wallet.items);
       const bySpecies = new Map<
         SpeciesId,
         { speciesId: SpeciesId; count: number; points: number }
@@ -613,6 +755,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       // morph does not pay again); a morph-bonus carrier consumes
       // only its morph. Repeat-priced insects consume nothing, so
       // a bonus whose carrier was eaten/released stays pending.
+      // Both cages are recorded together.
       const cageIds = new Set(save.cage.map((c) => c.captureId));
       for (const capture of save.captures) {
         if (cageIds.has(capture.id)) capture.recorded = true;
@@ -642,26 +785,31 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         total,
         wallet: walletView(wallet),
         cage: [],
+        ...shape,
       };
     },
 
     tickCagePredation(args) {
       const save = load();
+      const shape = cageShape(save.wallet?.items ?? emptyOwnedItems());
       const random = args?.random ?? Math.random;
-      const predators = save.cage.filter((c) =>
-        CARNIVORE_IDS.has(c.speciesId),
-      );
-      if (predators.length > 0) {
-        const prey = save.cage.filter(
+      let changed = false;
+      // One roll per cage per tick (the game ticks every 10 game
+      // minutes). Predators only reach prey in their own cage:
+      // splitting carnivores from prey across two cages is the
+      // countermeasure the second cage exists for.
+      for (const cageIndex of [0, 1] as const) {
+        const inCage = save.cage.filter((c) => c.cageIndex === cageIndex);
+        const predators = inCage.filter((c) =>
+          CARNIVORE_IDS.has(c.speciesId),
+        );
+        if (predators.length === 0) continue;
+        const prey = inCage.filter(
           (item) =>
             !CARNIVORE_IDS.has(item.speciesId) &&
             !CICADA_IDS.has(item.speciesId) &&
             predators.some((pred) => item.sizeMm < pred.sizeMm),
         );
-        // One roll per tick (the game ticks every 10 game
-        // minutes): a smaller cage-mate is sometimes simply gone.
-        // An unrecorded victim never reaches the zukan; the
-        // catch still counts toward the every-tenth bonus.
         if (prey.length > 0 && random() < 0.3) {
           const victim =
             prey[Math.floor(random() * prey.length)] ?? prey[0];
@@ -675,11 +823,12 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
               captureId: victim.captureId,
               speciesId: victim.speciesId,
             });
-            persist(save);
+            changed = true;
           }
         }
       }
-      return { cage: [...save.cage] };
+      if (changed) persist(save);
+      return { cage: [...save.cage], ...shape };
     },
 
     listCaptures(args) {
@@ -703,13 +852,11 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       const save = load();
       const { row: wallet } = ensureWallet(save);
       const def = TOOL_DEFS[args.tool];
-      const next = nextTool(wallet.ownedTool);
-      if (!next || next.id !== def.id) {
-        throw new Error(
-          next
-            ? `先に${next.name}`
-            : "道具は全部揃っている",
-        );
+      if (wallet.ownedTools[args.tool]) {
+        throw new Error(`${def.name}は所持している`);
+      }
+      if (args.tool === "longnet" && !wallet.ownedTools.net) {
+        throw new Error("先に網");
       }
       if (wallet.points < def.price) {
         throw new Error(
@@ -717,8 +864,9 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         );
       }
       wallet.points -= def.price;
-      wallet.ownedTool = def.id;
+      wallet.ownedTools[args.tool] = true;
       wallet.equippedTool = def.id;
+      syncOwnedTool(wallet);
       persist(save);
       return { wallet: walletView(wallet) };
     },
@@ -726,10 +874,63 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     equipTool(args) {
       const save = load();
       const { row: wallet } = ensureWallet(save);
-      if (TOOL_DEFS[args.tool].tier > TOOL_DEFS[wallet.ownedTool].tier) {
+      if (args.tool !== "hand" && !wallet.ownedTools[args.tool]) {
         throw new Error(`${TOOL_DEFS[args.tool].name}は未所持`);
       }
       wallet.equippedTool = args.tool;
+      persist(save);
+      return { wallet: walletView(wallet) };
+    },
+
+    buyItem(args) {
+      const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const def = ITEM_DEFS[args.item];
+      if (wallet.items[args.item]) {
+        throw new Error(`${def.name}は所持している`);
+      }
+      if (def.requires && !wallet.items[def.requires]) {
+        throw new Error(`先に${ITEM_DEFS[def.requires].name}`);
+      }
+      if (wallet.points < def.price) {
+        throw new Error(
+          `ポイント不足（${def.name}は${def.price}、所持${wallet.points}）`,
+        );
+      }
+      wallet.points -= def.price;
+      wallet.items[args.item] = true;
+      persist(save);
+      return { wallet: walletView(wallet) };
+    },
+
+    debugSetOwnership(args) {
+      const save = load();
+      if (!save.debugMode) {
+        throw new Error("デバッグモードではない");
+      }
+      const { row: wallet } = ensureWallet(save);
+      if (args.tool) {
+        wallet.ownedTools[args.tool] = args.owned;
+        syncOwnedTool(wallet);
+      }
+      if (args.item) {
+        wallet.items[args.item] = args.owned;
+      }
+      persist(save);
+      return { wallet: walletView(wallet) };
+    },
+
+    debugAddPoints(args) {
+      const save = load();
+      if (!save.debugMode) {
+        throw new Error("デバッグモードではない");
+      }
+      const { row: wallet } = ensureWallet(save);
+      const amount = args?.amount ?? 10000;
+      if (!Number.isFinite(amount) || amount <= 0) {
+        throw new Error("ポイント数が不正");
+      }
+      wallet.points += Math.trunc(amount);
       persist(save);
       return { wallet: walletView(wallet) };
     },
@@ -786,7 +987,9 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         wallet: {
           points: 0,
           ownedTool: "hand",
+          ownedTools: { net: false, longnet: false },
           equippedTool: "hand",
+          items: emptyOwnedItems(),
           justGranted: false,
           grantPoints: 0,
         },

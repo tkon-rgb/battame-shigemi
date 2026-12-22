@@ -31,6 +31,14 @@ export const api = {
     store.buyTool(args),
   equipTool: async (args: Parameters<SaveStore["equipTool"]>[0]) =>
     store.equipTool(args),
+  buyItem: async (args: Parameters<SaveStore["buyItem"]>[0]) =>
+    store.buyItem(args),
+  debugSetOwnership: async (
+    args: Parameters<SaveStore["debugSetOwnership"]>[0],
+  ) => store.debugSetOwnership(args),
+  debugAddPoints: async (
+    args: Parameters<SaveStore["debugAddPoints"]>[0],
+  ) => store.debugAddPoints(args),
   getProgress: async (_args: Record<string, never>) => store.getProgress(),
   setProgress: async (args: Parameters<SaveStore["setProgress"]>[0]) =>
     store.setProgress(args),

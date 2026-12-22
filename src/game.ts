@@ -12,6 +12,7 @@ type SpeciesId,
 } from "./species";
 import {
 PLAY,
+WET_AREAS,
 bagRadiusAt,
 bagSpineAt,
 buildInsect,
@@ -42,7 +43,14 @@ export interface CatchResult {
 }
 
 /** The one contextual action offered above the catch button. */
-export type ContextAction = "home" | "shake" | "stone";
+export type ContextAction = "home" | "shake" | "stone" | "log";
+
+/** Always-on gear that changes what the field allows. */
+export interface FieldEquipment {
+  gloves: boolean;
+  boots: boolean;
+  headlamp: boolean;
+}
 
 export interface GameEvents {
   onClock: (label: string, phase: string, minutes: number) => void;
@@ -141,6 +149,7 @@ const DOORSTEP = { x: 15.5, z: 21.5 };
  *  arm's reach, so the player walks right up to it. */
 const SHAKE_REACH = 1.5;
 const STONE_REACH = 1.2;
+const LOG_REACH = 1.4;
 const DOOR_FACING = -Math.PI / 2;
 
 /**
@@ -694,6 +703,15 @@ export class Game {
   private dayOfYear = DEFAULT_DAY;
   private shakeAvailable = false;
   private stoneAvailable = false;
+  private logAvailable = false;
+  /** Exploration gear from the save; nothing owned by default, so
+   *  the night starts pitch dark and wet ground stays closed
+   *  until the shop items are bought (or debug-toggled). */
+  private equipment: FieldEquipment = {
+    gloves: false,
+    boots: false,
+    headlamp: false,
+  };
   private contextAction: ContextAction | null = null;
   private contextAlt: ContextAction | null = null;
   private atHome = false;
@@ -1095,6 +1113,13 @@ export class Game {
       stone.mesh.position.set(stone.x, 0.16, stone.z);
       stone.mesh.rotation.z = 0;
     }
+    for (const log of this.world.flipLogs) {
+      log.offset = 0;
+      log.target = 0;
+      log.timer = 0;
+      log.mesh.position.set(log.x, log.baseY, log.z);
+      log.mesh.rotation.z = log.baseRotZ;
+    }
     this.leafLife = 0;
     (this.leafPoints.material as THREE.PointsMaterial).opacity = 0;
     for (const mat of this.player.swingArcMats) mat.opacity = 0;
@@ -1228,6 +1253,10 @@ export class Game {
    */
   flipStone(): void {
     if (!this.running || this.paused || this.catchSeq || this.debug) return;
+    if (!this.equipment.gloves) {
+      this.announceRepeat("gloves-needed", "手袋がいる", 6000);
+      return;
+    }
     const stone = this.nearestFlipStone()?.stone;
     if (!stone || stone.target === 1) return;
     stone.target = 1;
@@ -1271,6 +1300,97 @@ export class Game {
       }
     }
     return best ? { stone: best, dist: bestDist } : null;
+  }
+
+  /**
+   * Roll the nearest fallen log aside (gloves only). Like stones,
+   * the button appears beside any log; a ground insect sheltering
+   * by it is exposed for a short window, otherwise it is just a
+   * heavy log and damp soil.
+   */
+  flipLog(): void {
+    if (!this.running || this.paused || this.catchSeq || this.debug) return;
+    if (!this.equipment.gloves) {
+      this.announceRepeat("gloves-needed", "手袋がいる", 6000);
+      return;
+    }
+    const log = this.nearestFlipLog()?.log;
+    if (!log || log.target === 1) return;
+    log.target = 1;
+    log.timer = 16;
+    const dist = Math.hypot(log.x - this.playerPos.x, log.z - this.playerPos.z);
+    this.audio.stoneScrape(dist);
+    const target = this.insects.find(
+      (insect) =>
+        !insect.underStone &&
+        insect.species.bodyShape !== "cicada" &&
+        (insect.state === "idle" || insect.state === "silent") &&
+        this.distanceToLog(insect.pos.x, insect.pos.z, log) < 1.3,
+    );
+    if (target) {
+      target.state = "exposed";
+      target.exposedFor = 0;
+      target.opacity = 1;
+      setModelOpacity(target.model, 1);
+      this.audio.flushFlutter(target.pos.distanceTo(this.playerPos));
+      this.announceRepeat("log-exposed", "虫が出てきた。今のうち", 4000);
+    } else {
+      this.announceRepeat("log-empty", "下には虫はいない", 4000);
+    }
+  }
+
+  private distanceToLog(
+    x: number,
+    z: number,
+    log: (typeof this.world.flipLogs)[number],
+  ): number {
+    const t = THREE.MathUtils.clamp(
+      (x - log.x) * log.ax + (z - log.z) * log.az,
+      -log.half,
+      log.half,
+    );
+    return Math.hypot(x - (log.x + log.ax * t), z - (log.z + log.az * t));
+  }
+
+  /** Nearest fallen log within reach, if any. */
+  private nearestFlipLog() {
+    let best: (typeof this.world.flipLogs)[number] | null = null;
+    let bestDist = Infinity;
+    for (const log of this.world.flipLogs) {
+      const d = this.distanceToLog(this.playerPos.x, this.playerPos.z, log);
+      if (d < LOG_REACH && d < bestDist) {
+        best = log;
+        bestDist = d;
+      }
+    }
+    return best ? { log: best, dist: bestDist } : null;
+  }
+
+  /** Animate rolled logs settling aside and, later, back. */
+  private updateFlipLogs(dt: number): void {
+    for (const log of this.world.flipLogs) {
+      if (log.target === 1 && log.timer > 0) {
+        log.timer -= dt;
+        if (log.timer <= 0) log.target = 0;
+      }
+      if (log.offset !== log.target) {
+        const step = dt * 1.6;
+        log.offset =
+          log.target > log.offset
+            ? Math.min(log.target, log.offset + step)
+            : Math.max(log.target, log.offset - step);
+        // Roll sideways, perpendicular to the log's axis.
+        const px = -log.az;
+        const pz = log.ax;
+        const shift = log.offset * 0.55;
+        log.mesh.position.set(
+          log.x + px * shift,
+          log.baseY + Math.sin(log.offset * Math.PI) * 0.16,
+          log.z + pz * shift,
+        );
+        log.mesh.rotation.z = log.baseRotZ + log.offset * 0.8;
+      }
+    }
   }
 
   /** Animate flipped stones sliding aside and, later, back. */
@@ -1375,6 +1495,13 @@ export class Game {
     this.player.setTool(tool);
     // On the title screen there is no render loop yet, so repaint
     // explicitly or the model keeps showing the previous tool.
+    if (!this.running) this.render();
+  }
+
+  /** Exploration gear from the save / shop / debug toggles. */
+  setEquipment(equipment: FieldEquipment): void {
+    this.equipment = { ...equipment };
+    this.updateHeadlamp();
     if (!this.running) this.render();
   }
 
@@ -1765,8 +1892,17 @@ export class Game {
     this.updateBurst(dt);
     this.updateTreeShake(dt);
     this.updateFlipStones(dt);
+    this.updateFlipLogs(dt);
     const nearTree = this.debug ? null : this.nearestTree();
-    const nearStone = this.debug ? null : this.nearestFlipStone();
+    const nearStoneRaw = this.debug ? null : this.nearestFlipStone();
+    const nearLogRaw = this.debug ? null : this.nearestFlipLog();
+    // Stones and logs need gloves: without them there is no
+    // button, just a short hint on approach.
+    const nearStone = this.equipment.gloves ? nearStoneRaw : null;
+    const nearLog = this.equipment.gloves ? nearLogRaw : null;
+    if (!this.equipment.gloves && (nearStoneRaw || nearLogRaw) && this.running) {
+      this.announceRepeat("gloves-needed", "手袋がいる", 12000);
+    }
     const shakeNow = nearTree !== null;
     if (shakeNow !== this.shakeAvailable) {
       this.shakeAvailable = shakeNow;
@@ -1787,6 +1923,13 @@ export class Game {
         );
       }
     }
+    const logNow = nearLog !== null;
+    if (logNow !== this.logAvailable) {
+      this.logAvailable = logNow;
+      if (logNow && this.running) {
+        this.announce("log-ready", "倒木だ。「倒木をめくる」が使える");
+      }
+    }
     const homeNow =
       !this.debug &&
       Math.hypot(
@@ -1796,16 +1939,13 @@ export class Game {
     // One contextual button above the catch button: recording at
     // the doorstep first, otherwise whichever of tree/stone is
     // nearer. The runner-up rides along for an empty cage.
+    const fieldCandidates: { action: ContextAction; dist: number }[] = [];
+    if (nearTree) fieldCandidates.push({ action: "shake", dist: nearTree.dist });
+    if (nearStone) fieldCandidates.push({ action: "stone", dist: nearStone.dist });
+    if (nearLog) fieldCandidates.push({ action: "log", dist: nearLog.dist });
+    fieldCandidates.sort((a, b) => a.dist - b.dist);
     const fieldAction: ContextAction | null =
-      nearTree && nearStone
-        ? nearTree.dist <= nearStone.dist
-          ? "shake"
-          : "stone"
-        : nearTree
-          ? "shake"
-          : nearStone
-            ? "stone"
-            : null;
+      fieldCandidates[0]?.action ?? null;
     const action: ContextAction | null = homeNow ? "home" : fieldAction;
     const alt: ContextAction | null = homeNow ? fieldAction : null;
     if (
@@ -1979,13 +2119,16 @@ export class Game {
     this.headlamp.position.copy(overheadFrom).lerp(eyeFrom, ease);
     this.headlamp.target.position.copy(overheadTo).lerp(eyeTo, ease);
     this.headlamp.angle = THREE.MathUtils.lerp(0.58, 0.46, ease);
-    this.headlamp.intensity = night * 60;
+    // No headlamp owned, no light: the night stays dark apart
+    // from the street lamp and moonlight.
+    const lampOn = this.equipment.headlamp ? 1 : 0;
+    this.headlamp.intensity = night * 60 * lampOn;
     this.headlampGlow.position.set(
       this.playerPos.x,
       this.playerPos.y + 1.3,
       this.playerPos.z,
     );
-    this.headlampGlow.intensity = night * 9;
+    this.headlampGlow.intensity = night * 9 * lampOn;
   }
 
   private updatePlayer(dt: number): void {
@@ -2097,6 +2240,23 @@ export class Game {
             // Dead centre: step back the way the player faces.
             this.playerPos.x = cx - Math.sin(this.facing) * min;
             this.playerPos.z = cz - Math.cos(this.facing) * min;
+          }
+        }
+      }
+      // Wet ground (paddy plots, river shallows) needs boots.
+      if (!this.equipment.boots) {
+        for (const a of WET_AREAS) {
+          const { x, z } = this.playerPos;
+          if (x > a.x0 && x < a.x1 && z > a.z0 && z < a.z1) {
+            const left = x - a.x0;
+            const right = a.x1 - x;
+            const north = z - a.z0;
+            const south = a.z1 - z;
+            const m = Math.min(left, right, north, south);
+            if (m === left) this.playerPos.x = a.x0;
+            else if (m === right) this.playerPos.x = a.x1;
+            else if (m === north) this.playerPos.z = a.z0;
+            else this.playerPos.z = a.z1;
           }
         }
       }

@@ -58,7 +58,7 @@ describe("static save store", () => {
       debugMode: false,
     });
     expect(store.listCaptures({ limit: 500 }).captures).toEqual([]);
-    expect(store.getCage()).toEqual({ cage: [], capacity: 5 });
+    expect(store.getCage()).toEqual({ cage: [], capacity: 5, cageCount: 1 });
   });
 
   it("fixes the record points at capture and pays only when recorded at home", () => {
@@ -557,4 +557,229 @@ describe("static save store", () => {
     expect(store.getWallet().wallet.points).toBe(0);
     expect(store.getCage().cage).toEqual([]);
   });
+  it("buys gear and guides at the decided prices, in order", () => {
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    // Not enough points yet, and the advanced guide needs basic.
+    expect(() => store.buyItem({ item: "gloves" })).toThrow("ポイント不足");
+    expect(() => store.buyItem({ item: "guideAdvanced" })).toThrow(
+      "先にフィールドガイド入門",
+    );
+    // Fund via debug grant, then buy in normal mode.
+    store.setProgress({ debugMode: true });
+    store.debugAddPoints({ amount: 10000 });
+    store.setProgress({ debugMode: false });
+    const prices = {
+      guideBasic: 400,
+      gloves: 500,
+      boots: 500,
+      cage2: 500,
+      headlamp: 750,
+      cageExpand: 900,
+      guideAdvanced: 1050,
+    } as const;
+    let points = 10000;
+    for (const [item, price] of Object.entries(prices)) {
+      const wallet = store.buyItem({
+        item: item as keyof typeof prices,
+      }).wallet;
+      points -= price;
+      expect(wallet.points).toBe(points);
+      expect(wallet.items[item as keyof typeof prices]).toBe(true);
+    }
+    expect(() => store.buyItem({ item: "gloves" })).toThrow("手袋は所持している");
+    // Ownership persists across reload.
+    const reloaded = createSaveStore(storage).getWallet().wallet;
+    expect(reloaded.points).toBe(points);
+    expect(reloaded.items).toEqual({
+      guideBasic: true,
+      gloves: true,
+      boots: true,
+      cage2: true,
+      headlamp: true,
+      cageExpand: true,
+      guideAdvanced: true,
+    });
+    expect(store.getCage()).toMatchObject({ capacity: 10, cageCount: 2 });
+  });
+
+  it("keeps two cages separate for capacity, predation and recording", () => {
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    store.setProgress({ debugMode: true });
+    store.debugAddPoints({ amount: 10000 });
+    store.setProgress({ debugMode: false });
+    // Without the second cage, cage 2 is not available.
+    const early = recordOne(store, "emma", 25);
+    expect(() =>
+      store.addToCage({ item: early.cageItem, cageIndex: 1 }),
+    ).toThrow("そのカゴは持っていない");
+    store.buyItem({ item: "cage2" });
+    expect(store.getCage()).toMatchObject({ capacity: 5, cageCount: 2 });
+
+    // Carnivore in cage 1, small prey in cage 2: no predation.
+    const predator = recordOne(store, "kirigirisu", 35);
+    store.addToCage({ item: predator.cageItem, cageIndex: 0 });
+    const prey = recordOne(store, "onbu", 25);
+    store.addToCage({ item: prey.cageItem, cageIndex: 1 });
+    for (let i = 0; i < 50; i++) store.tickCagePredation({ random: () => 0 });
+    expect(store.getCage().cage).toHaveLength(2);
+    expect(store.getCage().cage.map((c) => c.cageIndex).sort()).toEqual([
+      0, 1,
+    ]);
+
+    // Fill cage 2 (5) while cage 1 still has room.
+    for (let i = 0; i < 4; i++) {
+      const item = recordOne(store, "emma", 25).cageItem;
+      store.addToCage({ item, cageIndex: 1 });
+    }
+    const overflow = recordOne(store, "emma", 25).cageItem;
+    expect(() => store.addToCage({ item: overflow, cageIndex: 1 })).toThrow(
+      "かごがいっぱい",
+    );
+    store.addToCage({ item: overflow, cageIndex: 0 });
+
+    // Recording takes both cages together.
+    const recorded = store.recordCage();
+    expect(recorded.recorded.reduce((n, r) => n + r.count, 0)).toBe(7);
+    expect(store.getCage().cage).toEqual([]);
+  });
+
+  it("expands each cage to ten and still eats within one cage", () => {
+    const store = createSaveStore(memoryStorage());
+    store.setProgress({ debugMode: true });
+    store.debugSetOwnership({ item: "cageExpand", owned: true });
+    store.setProgress({ debugMode: false });
+    expect(store.getCage()).toMatchObject({ capacity: 10, cageCount: 1 });
+    for (let i = 0; i < 10; i++) catchOne(store, "emma", 25);
+    const overflow = recordOne(store, "emma", 25).cageItem;
+    expect(() => store.addToCage({ item: overflow })).toThrow(
+      "かごがいっぱい",
+    );
+
+    // Same-cage predation still happens (deterministic enough
+    // over many ticks at 30% each).
+    const store2 = createSaveStore(memoryStorage());
+    catchOne(store2, "kirigirisu", 35);
+    catchOne(store2, "onbu", 25);
+    store2.tickCagePredation({ random: () => 0 });
+    expect(store2.getCage().cage).toHaveLength(1);
+  });
+
+  it("toggles ownership and points freely in debug mode only", () => {
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    expect(() =>
+      store.debugSetOwnership({ item: "gloves", owned: true }),
+    ).toThrow("デバッグモードではない");
+    expect(() => store.debugAddPoints({})).toThrow(
+      "デバッグモードではない",
+    );
+
+    store.setProgress({ debugMode: true });
+    expect(store.debugAddPoints({}).wallet.points).toBe(10000);
+    // Net and long net toggle independently.
+    let wallet = store.debugSetOwnership({
+      tool: "longnet",
+      owned: true,
+    }).wallet;
+    expect(wallet.ownedTools).toEqual({ net: false, longnet: true });
+    wallet = store.equipTool({ tool: "longnet" }).wallet;
+    expect(wallet.equippedTool).toBe("longnet");
+    // Turning off the equipped tool falls back to hand.
+    wallet = store.debugSetOwnership({
+      tool: "longnet",
+      owned: false,
+    }).wallet;
+    expect(wallet.equippedTool).toBe("hand");
+    wallet = store.debugSetOwnership({ tool: "net", owned: true }).wallet;
+    expect(wallet.ownedTools).toEqual({ net: true, longnet: false });
+    for (const item of [
+      "guideBasic",
+      "gloves",
+      "boots",
+      "cage2",
+      "headlamp",
+      "cageExpand",
+      "guideAdvanced",
+    ] as const) {
+      wallet = store.debugSetOwnership({ item, owned: true }).wallet;
+      expect(wallet.items[item]).toBe(true);
+    }
+    wallet = store.debugSetOwnership({ item: "boots", owned: false }).wallet;
+    expect(wallet.items.boots).toBe(false);
+
+    // Changes made in debug mode stay after returning to normal.
+    store.setProgress({ debugMode: false });
+    const reloaded = createSaveStore(storage).getWallet().wallet;
+    expect(reloaded.points).toBe(10000);
+    expect(reloaded.ownedTools).toEqual({ net: true, longnet: false });
+    expect(reloaded.items.gloves).toBe(true);
+    expect(reloaded.items.boots).toBe(false);
+    expect(reloaded.items.guideAdvanced).toBe(true);
+  });
+
+  it("migrates a pre-v0.5.0 save without losing anything", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 1,
+        captures: [
+          {
+            id: 1,
+            speciesId: "emma",
+            sizeMm: 25,
+            sex: "male",
+            morph: null,
+            habitat: "草地",
+            gameTime: "20:00",
+            caughtAt: "2026-08-05T00:00:00.000Z",
+          },
+        ],
+        wallet: { points: 1234, ownedTool: "longnet", equippedTool: "net" },
+        dayOfYear: 240,
+        clockMin: 1200,
+        debugMode: false,
+        nextCaptureId: 3,
+        cage: [
+          {
+            captureId: 2,
+            speciesId: "suzumushi",
+            sizeMm: 18,
+            sex: "male",
+            morph: null,
+            recordPoints: 200,
+            isNewSpecies: true,
+            isNewMorph: false,
+            isRareMorph: false,
+          },
+        ],
+        eaten: [],
+      }),
+    );
+    const store = createSaveStore(storage);
+    const wallet = store.getWallet().wallet;
+    expect(wallet.points).toBe(1234);
+    expect(wallet.ownedTools).toEqual({ net: true, longnet: true });
+    expect(wallet.equippedTool).toBe("net");
+    expect(wallet.items).toEqual({
+      guideBasic: false,
+      gloves: false,
+      boots: false,
+      cage2: false,
+      headlamp: false,
+      cageExpand: false,
+      guideAdvanced: false,
+    });
+    expect(store.getCage()).toMatchObject({ capacity: 5, cageCount: 1 });
+    expect(store.getCage().cage).toHaveLength(1);
+    expect(store.getCage().cage[0]?.cageIndex).toBe(0);
+    expect(
+      store.listCaptures({ limit: 500 }).captures.map((c) => c.speciesId),
+    ).toEqual(["emma"]);
+    // The pending first-record bonus in the cage still pays out.
+    expect(store.recordCage().total).toBe(200);
+  });
+
 });

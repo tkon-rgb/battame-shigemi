@@ -35,6 +35,27 @@ export const MAP_HALF = 30;
  * rising behind the tree line as forested backdrop.
  */
 export const PLAY = { x0: -21.6, x1: 24.0, z0: -33.5, z1: 34.0 };
+
+/**
+ * Wet ground the player can only enter with 長靴 (boots): the two
+ * paddy plots (the levees between/around them stay walkable) and
+ * the river shallows along the west, east and south banks. The
+ * game pushes the player out of these rectangles while boots are
+ * not owned; insects anchored there stay catchable from the edge.
+ */
+export const WET_AREAS: { x0: number; x1: number; z0: number; z1: number }[] = [
+  { x0: -19.0, x1: -13.4, z0: 26.9, z1: 32.1 }, // paddy plot west
+  { x0: -12.6, x1: -7.0, z0: 26.9, z1: 32.1 }, // paddy plot east
+  { x0: -22.5, x1: -19.35, z0: -36, z1: 36.6 }, // west shallows
+  { x0: 23.35, x1: 25.5, z0: -36, z1: 36.6 }, // east shallows
+  { x0: -22.5, x1: 25.5, z0: 33.35, z1: 36.6 }, // south shallows
+];
+
+export function isWetArea(x: number, z: number): boolean {
+  return WET_AREAS.some(
+    (a) => x > a.x0 && x < a.x1 && z > a.z0 && z < a.z1,
+  );
+}
 const GROUND = { x0: -24.2, x1: 26.6, z0: -35.8, z1: 36.6 };
 
 /**
@@ -1405,6 +1426,24 @@ export interface ShakeableTree {
   scale: number;
 }
 
+/** A fallen log the player can roll aside (倒木をめくる, gloves). */
+export interface FlipLog {
+  mesh: THREE.Mesh;
+  x: number;
+  z: number;
+  /** Unit axis along the log in xz, for distance-to-segment. */
+  ax: number;
+  az: number;
+  /** Half length, meters. */
+  half: number;
+  baseY: number;
+  baseRotZ: number;
+  /** 0 = in place, 1 = rolled aside. Animated by the game. */
+  offset: number;
+  target: number;
+  timer: number;
+}
+
 /** A flat stone the player can slide aside to expose what sings under it. */
 export interface FlipStone {
   mesh: THREE.Mesh;
@@ -1425,6 +1464,7 @@ export interface World {
   /** Every tree inside the playable area (far-shore trees excluded). */
   trees: ShakeableTree[];
   flipStones: FlipStone[];
+  flipLogs: FlipLog[];
   sun: THREE.DirectionalLight;
   hemi: THREE.HemisphereLight;
   /** Shadowless bounce light from opposite the sun, so the shade
@@ -1471,6 +1511,7 @@ export function buildWorld(scene: THREE.Scene): World {
   const colliders: Collider[] = [];
   const trees: ShakeableTree[] = [];
   const flipStones: FlipStone[] = [];
+  const flipLogs: FlipLog[] = [];
 
   // Water first: one big plane under everything; the painted ground
   // sits above it and the river shows wherever the ground ends.
@@ -2576,6 +2617,19 @@ export function buildWorld(scene: THREE.Scene): World {
       z2: lz + az,
       r: 0.3,
     });
+    flipLogs.push({
+      mesh: log,
+      x: lx,
+      z: lz,
+      ax: ax / 1.6,
+      az: az / 1.6,
+      half: 1.6,
+      baseY: terrainHeight(lx, lz) + 0.24,
+      baseRotZ: logAngle,
+      offset: 0,
+      target: 0,
+      timer: 0,
+    });
   }
   // Flip stones: larger flat stones with a burrow mouth beside each.
   // Tsuzure-sase crickets sing from under these; sliding one aside
@@ -2717,6 +2771,7 @@ export function buildWorld(scene: THREE.Scene): World {
     colliders,
     trees,
     flipStones,
+    flipLogs,
     sun,
     hemi,
     fill,

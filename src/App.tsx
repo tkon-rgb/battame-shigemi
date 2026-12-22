@@ -23,16 +23,18 @@ import {
   type Species,
   type SpeciesId,
 } from "./species";
-import type { CageItem, EatenNotice } from "./save";
+import type { CageIndex, CageItem, EatenNotice } from "./save";
 import {
+  ITEM_DEFS,
+  ITEM_ORDER,
   TOOL_DEFS,
   TOOL_ORDER,
-  nextTool,
+  type ItemId,
   type ToolId,
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.5.0";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -68,6 +70,10 @@ export function App() {
   // picker as before. Normal mode continues from the saved date
   // and time; a new save starts Jul 20, 6:00.
   const [pickerDebug, setPickerDebug] = useState(false);
+  // Short notice after the title long-press toggles debug mode.
+  const [debugNotice, setDebugNotice] = useState<string | null>(null);
+  const debugNoticeTimer = useRef<number | undefined>(undefined);
+  const titlePressTimer = useRef<number | undefined>(undefined);
   const [savedClockMin, setSavedClockMin] = useState(360);
   const startedRef = useRef(false);
   const dayOfYearRef = useRef(DEFAULT_DAY);
@@ -192,7 +198,13 @@ export function App() {
   const walletRef = useRef(wallet);
   walletRef.current = wallet;
   useEffect(() => {
-    if (wallet) gameRef.current?.setTool(wallet.equippedTool);
+    if (!wallet) return;
+    gameRef.current?.setTool(wallet.equippedTool);
+    gameRef.current?.setEquipment({
+      gloves: wallet.items.gloves,
+      boots: wallet.items.boots,
+      headlamp: wallet.items.headlamp,
+    });
   }, [wallet]);
   const cageQuery = useQuery({
     queryKey: ["cage"],
@@ -200,22 +212,29 @@ export function App() {
   });
   const cage: CageItem[] = cageQuery.data?.cage ?? [];
   const cageCapacity = cageQuery.data?.capacity ?? 5;
+  const cageCount = cageQuery.data?.cageCount ?? 1;
+  const cageTotalCapacity = cageCapacity * cageCount;
   const releaseMutation = useMutation({
     mutationFn: (captureId: number) => api.releaseCageItem({ captureId }),
     onSuccess: (result) => {
       queryClient.setQueryData(["cage"], {
         cage: result.cage,
-        capacity: cageCapacity,
+        capacity: result.capacity,
+        cageCount: result.cageCount,
       });
     },
   });
   const addToCageMutation = useMutation({
-    mutationFn: (args: { item: CageItem; replaceCaptureId?: number }) =>
-      api.addToCage(args),
+    mutationFn: (args: {
+      item: CageItem;
+      cageIndex?: CageIndex;
+      replaceCaptureId?: number;
+    }) => api.addToCage(args),
     onSuccess: (result) => {
       queryClient.setQueryData(["cage"], {
         cage: result.cage,
-        capacity: cageCapacity,
+        capacity: result.capacity,
+        cageCount: result.cageCount,
       });
     },
   });
@@ -224,7 +243,8 @@ export function App() {
     onSuccess: (result) => {
       queryClient.setQueryData(["cage"], {
         cage: result.cage,
-        capacity: cageCapacity,
+        capacity: result.capacity,
+        cageCount: result.cageCount,
       });
       queryClient.setQueryData(["wallet"], { wallet: result.wallet });
       setRecordedResult({ recorded: result.recorded, total: result.total });
@@ -262,6 +282,47 @@ export function App() {
           ? error.message
           : "持ち替えられなかった",
       );
+    },
+  });
+
+  const buyItemMutation = useMutation({
+    mutationFn: (item: ItemId) => api.buyItem({ item }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["wallet"], result);
+      void queryClient.invalidateQueries({ queryKey: ["cage"] });
+      setShopError(null);
+      gameRef.current?.audio.ensureContext();
+      gameRef.current?.audio.catchChime();
+    },
+    onError: (error) => {
+      setShopError(error instanceof Error ? error.message : "買えなかった");
+    },
+  });
+  // Debug mode only: free ownership toggles and point grants.
+  // Whatever is changed here stays changed in normal mode.
+  const debugOwnershipMutation = useMutation({
+    mutationFn: (args: {
+      tool?: "net" | "longnet";
+      item?: ItemId;
+      owned: boolean;
+    }) => api.debugSetOwnership(args),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["wallet"], result);
+      void queryClient.invalidateQueries({ queryKey: ["cage"] });
+      setShopError(null);
+    },
+    onError: (error) => {
+      setShopError(error instanceof Error ? error.message : "切り替えられなかった");
+    },
+  });
+  const debugPointsMutation = useMutation({
+    mutationFn: () => api.debugAddPoints({ amount: 10000 }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["wallet"], result);
+      setShopError(null);
+    },
+    onError: (error) => {
+      setShopError(error instanceof Error ? error.message : "付与できなかった");
     },
   });
 
@@ -421,7 +482,14 @@ export function App() {
     // recreated), the equipped tool must still reach the model —
     // otherwise the title shows a bare hand while the save says
     // otherwise, and the catch reach would be the hand's.
-    if (walletRef.current) game.setTool(walletRef.current.equippedTool);
+    if (walletRef.current) {
+      game.setTool(walletRef.current.equippedTool);
+      game.setEquipment({
+        gloves: walletRef.current.items.gloves,
+        boots: walletRef.current.items.boots,
+        headlamp: walletRef.current.items.headlamp,
+      });
+    }
     return () => {
       game.dispose();
       gameRef.current = null;
@@ -487,6 +555,7 @@ export function App() {
             : contextRef.current;
         if (field === "shake") gameRef.current?.shakeBranch();
         else if (field === "stone") gameRef.current?.flipStone();
+        else if (field === "log") gameRef.current?.flipLog();
         return;
       }
       if (key === "shift") {
@@ -527,6 +596,13 @@ export function App() {
     startedRef.current = true;
     lastSavedClockRef.current = minutes;
     gameRef.current?.setTool(equippedTool);
+    if (walletRef.current) {
+      gameRef.current?.setEquipment({
+        gloves: walletRef.current.items.gloves,
+        boots: walletRef.current.items.boots,
+        headlamp: walletRef.current.items.headlamp,
+      });
+    }
     await gameRef.current?.start(minutes);
     // The outing starts overhead; 視点切替 drops to eye level
     // (first person) whenever the player wants it.
@@ -584,6 +660,21 @@ export function App() {
     const next = !pickerDebug;
     setPickerDebug(next);
     progressMutation.mutate({ debugMode: next });
+    setDebugNotice(next ? "デバッグ：オン" : "デバッグ：オフ");
+    window.clearTimeout(debugNoticeTimer.current);
+    debugNoticeTimer.current = window.setTimeout(
+      () => setDebugNotice(null),
+      2200,
+    );
+  };
+  // Debug mode entry: long-press the title text (no visible
+  // toggle). A short press does nothing.
+  const titlePressStart = () => {
+    window.clearTimeout(titlePressTimer.current);
+    titlePressTimer.current = window.setTimeout(togglePickerDebug, 700);
+  };
+  const titlePressEnd = () => {
+    window.clearTimeout(titlePressTimer.current);
   };
 
   const startOption = START_OPTIONS[startChoice] ?? START_OPTIONS[2];
@@ -737,7 +828,10 @@ export function App() {
   // Only a kept insect recorded at home reaches the zukan and
   // pays points; a released one leaves neither.
   const closeCatch = async (
-    choice: "keep" | "release" | { replaceCaptureId: number },
+    choice:
+      | { cageIndex: CageIndex }
+      | "release"
+      | { replaceCaptureId: number; cageIndex: CageIndex },
   ) => {
     if (!catchResult) return;
     stopClipRef.current?.();
@@ -759,8 +853,9 @@ export function App() {
       try {
         await addToCageMutation.mutateAsync({
           item,
+          cageIndex: choice.cageIndex,
           replaceCaptureId:
-            choice === "keep" ? undefined : choice.replaceCaptureId,
+            "replaceCaptureId" in choice ? choice.replaceCaptureId : undefined,
         });
       } catch (error) {
         setCatchActionError(
@@ -947,9 +1042,15 @@ export function App() {
               <p className="text-xs font-medium tracking-[0.35em] text-[#ffb84d] drop-shadow-[0_1px_6px_rgba(20,26,51,0.9)]">
                 {dateLabel(dayOfYear)}・{seasonWord(dayOfYear)}の里山
               </p>
+              {/* Long-press the title to toggle debug mode. */}
               <h1
-                className="title-heading mt-3 text-[clamp(2.5rem,11.5vw,4.25rem)] font-bold leading-[1.12] drop-shadow-[0_4px_18px_rgba(20,26,51,0.85)] landscape:text-[clamp(2rem,11vh,3.5rem)]"
+                className="title-heading mt-3 touch-none select-none text-[clamp(2.5rem,11.5vw,4.25rem)] font-bold leading-[1.12] drop-shadow-[0_4px_18px_rgba(20,26,51,0.85)] landscape:text-[clamp(2rem,11vh,3.5rem)]"
                 style={{ fontFamily: SERIF }}
+                onPointerDown={titlePressStart}
+                onPointerUp={titlePressEnd}
+                onPointerLeave={titlePressEnd}
+                onPointerCancel={titlePressEnd}
+                onContextMenu={(e) => e.preventDefault()}
               >
                 とびだせ
                 <br />
@@ -1022,21 +1123,17 @@ export function App() {
                 >
                   セーブデータをリセット
                 </button>
-                <button
-                  type="button"
-                  aria-label="デバッグモードを切り替える（月と時間帯を選んで出かける）"
-                  aria-pressed={pickerDebug}
-                  onClick={togglePickerDebug}
-                  className={`ml-2 rounded-full border px-4 py-1.5 text-xs font-medium backdrop-blur-sm ${
-                    pickerDebug
-                      ? "border-[#ffb84d]/80 bg-[#ffb84d]/20 text-[#ffb84d]"
-                      : "border-[#3d4a78]/80 bg-[#141a33]/55 text-[#8f96b8] active:bg-[#232a4a]"
-                  }`}
-                >
-                  デバッグ{pickerDebug ? "：オン" : ""}
-                </button>
+                {debugNotice && (
+                  <p
+                    role="status"
+                    className="mt-2 text-xs font-bold text-[#ffb84d] drop-shadow-[0_1px_6px_rgba(20,26,51,0.9)]"
+                  >
+                    {debugNotice}
+                  </p>
+                )}
                 <p className="mt-2 text-[11px] text-[#8f96b8] drop-shadow-[0_1px_6px_rgba(20,26,51,0.9)]">
                   v{APP_VERSION}
+                  {pickerDebug ? "・デバッグ" : ""}
                 </p>
               </div>
             </div>
@@ -1196,7 +1293,7 @@ export function App() {
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-[#d8d2c0]">
                 鳴き声を頼りに虫を探して捕る。最初は素手。
-                捕まえた虫はかご（5匹まで）へ。家の玄関で記録すると図鑑に載ってポイントになり、網や長網が買える。
+                捕まえた虫はかごへ。家の玄関で記録すると図鑑に載ってポイントになり、道具が買える。
               </p>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1209,7 +1306,8 @@ export function App() {
                 <li>・鳴く時間帯・場所・高さは種ごとに違う。図鑑の「時間帯」を見る</li>
                 <li>・セミは幹で鳴き続ける。近づきすぎると飛ぶ。届く高さの個体を狙う</li>
                 <li>・鳴かないバッタは歩いて飛び出させ、着地先へそっと近づく。夜は植物の上で休む</li>
-                <li>・木の上の声は「木を揺らす」、石のそばの声は「石をどける」</li>
+                <li>・木の上の声は「木を揺らす」。石・倒木は手袋でめくれる</li>
+                <li>・水田と川辺は長靴、夜はヘッドライトがあると探しやすい</li>
                 <li>・ヘッドホン推奨。立ち止まるとよく聞こえる。横向きでも左右が分かりやすい</li>
               </ul>
               <h3
@@ -1222,7 +1320,7 @@ export function App() {
                 <li>・捕まえたら「カゴに入れる」か「逃がす」。満杯なら中の虫と入れ替え</li>
                 <li>・カゴの中は時々見る。家の玄関で記録するとポイントになる</li>
                 <li>・初記録の種と新しい型はポイントが高い。ボーナスは記録して初めて消費される</li>
-                <li>・「道具」で網（{TOOL_DEFS.net.price}ポイント）→長網（{TOOL_DEFS.longnet.price}ポイント）の順に買える</li>
+                <li>・「道具」で網・手袋・長靴・ヘッドライト・カゴ・ガイドなどが買える</li>
                 <li>・長網は高く届くが振りが遅く、近すぎる虫は捕れない</li>
               </ul>
               <h3
@@ -1244,7 +1342,8 @@ export function App() {
                 図鑑
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・捕れたら図鑑に記録される。逃がしても残る（全{SPECIES.length}種）</li>
+                <li>・家で記録すると図鑑に載る（全{SPECIES.length}種）</li>
+                <li>・未記録種は「？」。ガイドで季節・時間帯・生息地・鳴き声が開く</li>
                 <li>・緑色型・褐色型、まれな長翅型・黒化型がいる。写真はスワイプで切替</li>
               </ul>
               <div className="mb-6 mt-8">
@@ -1336,28 +1435,41 @@ export function App() {
               <div className="left-controls absolute bottom-4 left-4 flex gap-2 pb-safe landscape:bottom-3">
                 <button
                   type="button"
-                  aria-label="道具画面を開く（ポイントで網や長網を買う）"
+                  aria-label="道具画面を開く"
                   onClick={openShop}
                   className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-2.5 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
                 >
                   道具
                   {wallet &&
                     (() => {
-                      const next = nextTool(wallet.ownedTool);
-                      return next && wallet.points >= next.price ? (
+                      const affordable =
+                        (["net", "longnet"] as const).some(
+                          (t) =>
+                            !wallet.ownedTools[t] &&
+                            (t === "net" || wallet.ownedTools.net) &&
+                            wallet.points >= TOOL_DEFS[t].price,
+                        ) ||
+                        ITEM_ORDER.some(
+                          (id) =>
+                            !wallet.items[id] &&
+                            (!ITEM_DEFS[id].requires ||
+                              wallet.items[ITEM_DEFS[id].requires as ItemId]) &&
+                            wallet.points >= ITEM_DEFS[id].price,
+                        );
+                      return affordable ? (
                         <span className="ml-1.5 rounded-full bg-[#ffb84d] px-1.5 py-0.5 text-[10px] font-bold text-[#2a1e08]">
-                          {next.name}が買えます
+                          買える道具あり
                         </span>
                       ) : null;
                     })()}
                 </button>
                 <button
                   type="button"
-                  aria-label={`虫かごを見る（${cage.length}/${cageCapacity}匹）`}
+                  aria-label={`虫かごを見る（${cage.length}/${cageTotalCapacity}匹）`}
                   onClick={openCage}
                   className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-2.5 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
                 >
-                  虫かご {cage.length}/{cageCapacity}
+                  虫かご {cage.length}/{cageTotalCapacity}
                 </button>
               </div>
             )}
@@ -1412,6 +1524,16 @@ export function App() {
                     className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#8d8d84] px-4 py-3 text-sm font-bold text-[#1c1c18] shadow-lg active:bg-[#7a7a72] landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
                   >
                     石をどける
+                  </button>
+                )}
+                {shownContext === "log" && !debugMode && (
+                  <button
+                    type="button"
+                    aria-label="倒木をめくる"
+                    onClick={() => gameRef.current?.flipLog()}
+                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#a9825a] px-4 py-3 text-sm font-bold text-[#241708] shadow-lg active:bg-[#96714c] landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
+                  >
+                    倒木をめくる
                   </button>
                 )}
                 {shownContext === "home" && !debugMode && cage.length > 0 && (
@@ -1472,9 +1594,10 @@ export function App() {
           </div>
         )}
 
-        {/* Tool shop: points from recording buy the net, then the
-            long net. Owned tools can be swapped freely — the long
-            net's slow swing makes the plain net worth keeping. */}
+        {/* Tool shop: catch tools (swappable) plus always-on gear,
+            cage space and field guides. In debug mode every
+            ownership can be toggled for free and points granted;
+            changes persist into normal mode. */}
         {shopOpen && (
           <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#0d1226]/60 landscape:items-center">
             <div
@@ -1505,20 +1628,40 @@ export function App() {
                   家で記録すると貯まる。初記録は高い
                 </span>
               </p>
+              {pickerDebug && (
+                <div className="mt-3 rounded-2xl border border-[#ffb84d]/60 bg-[#ffb84d]/10 p-3">
+                  <p className="text-sm font-bold text-[#ffb84d]">デバッグ</p>
+                  <button
+                    type="button"
+                    aria-label="デバッグでポイントを10000増やす"
+                    disabled={debugPointsMutation.isPending}
+                    onClick={() => debugPointsMutation.mutate()}
+                    className="mt-2 w-full rounded-xl bg-[#ffb84d] py-2.5 text-sm font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
+                  >
+                    ポイント+10000
+                  </button>
+                  <p className="mt-1.5 text-xs text-[#d8d2c0]">
+                    各道具のON/OFFは購入なしで切り替えられる。通常モードに戻しても残る。
+                  </p>
+                </div>
+              )}
               {wallet?.justGranted && (
                 <p className="mt-2 rounded-xl bg-[#87a860]/20 px-3 py-2 text-sm leading-relaxed text-[#cfe3b4]">
                   網と{wallet.grantPoints}ポイント付きで開始。
                 </p>
               )}
-              <div className="mt-4 space-y-3">
+              <h3 className="mt-5 text-sm font-bold text-[#ffb84d]" style={{ fontFamily: SERIF }}>
+                捕る道具
+              </h3>
+              <div className="mt-2 space-y-3">
                 {TOOL_ORDER.map((toolId) => {
                   const def = TOOL_DEFS[toolId];
                   const owned =
-                    wallet != null &&
-                    def.tier <= TOOL_DEFS[wallet.ownedTool].tier;
+                    toolId === "hand" ||
+                    (wallet?.ownedTools[toolId] ?? false);
                   const equipped = equippedTool === toolId;
-                  const isNext =
-                    wallet != null && nextTool(wallet.ownedTool)?.id === toolId;
+                  const needsNet =
+                    toolId === "longnet" && !(wallet?.ownedTools.net ?? false);
                   const affordable =
                     wallet != null && wallet.points >= def.price;
                   return (
@@ -1531,10 +1674,7 @@ export function App() {
                       }`}
                     >
                       <div className="flex items-baseline justify-between gap-3">
-                        <h3
-                          className="text-base font-bold"
-                          style={{ fontFamily: SERIF }}
-                        >
+                        <h4 className="text-base font-bold" style={{ fontFamily: SERIF }}>
                           {def.name}
                           {equipped && (
                             <span className="ml-2 rounded-full bg-[#ffb84d] px-2 py-0.5 text-[11px] font-bold text-[#2a1e08]">
@@ -1546,7 +1686,7 @@ export function App() {
                               所持
                             </span>
                           )}
-                        </h3>
+                        </h4>
                         {!owned && (
                           <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
                             {def.price}ポイント
@@ -1556,6 +1696,23 @@ export function App() {
                       <p className="mt-1.5 text-sm leading-relaxed text-[#d8d2c0]">
                         {def.description}
                       </p>
+                      {pickerDebug && toolId !== "hand" && (
+                        <button
+                          type="button"
+                          aria-label={`デバッグで${def.name}の所持を切り替える（現在${owned ? "オン" : "オフ"}）`}
+                          aria-pressed={owned}
+                          disabled={debugOwnershipMutation.isPending}
+                          onClick={() =>
+                            debugOwnershipMutation.mutate({
+                              tool: toolId,
+                              owned: !owned,
+                            })
+                          }
+                          className="mt-3 w-full rounded-xl border border-[#ffb84d]/70 py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#ffb84d]/15 disabled:opacity-60"
+                        >
+                          デバッグ：{owned ? "オン" : "オフ"}
+                        </button>
+                      )}
                       {owned && !equipped && (
                         <button
                           type="button"
@@ -1567,31 +1724,104 @@ export function App() {
                           {def.name}に持ち替える
                         </button>
                       )}
-                      {!owned && isNext && (
+                      {!owned && !pickerDebug && (
                         <button
                           type="button"
                           aria-label={`${def.name}を${def.price}ポイントで買う`}
-                          disabled={!affordable || buyMutation.isPending}
-                          onClick={() => {
-                            if (toolId === "net" || toolId === "longnet") {
-                              buyMutation.mutate(toolId);
-                            }
-                          }}
+                          disabled={needsNet || !affordable || buyMutation.isPending}
+                          onClick={() => buyMutation.mutate(toolId as "net" | "longnet")}
                           className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
                         >
                           {buyMutation.isPending
                             ? "購入中…"
-                            : affordable
-                              ? `${def.name}を買う（${def.price}ポイント）`
-                              : `あと${def.price - (wallet?.points ?? 0)}ポイント`}
+                            : needsNet
+                              ? "先に網"
+                              : affordable
+                                ? `${def.name}を買う（${def.price}ポイント）`
+                                : `あと${def.price - (wallet?.points ?? 0)}ポイント`}
                         </button>
                       )}
-                      {!owned && !isNext && (
-                        <p className="mt-2 text-xs text-[#b9b4a4]">
-                          先に
-                          {wallet ? (nextTool(wallet.ownedTool)?.name ?? "") : ""}
-                          を買うと買える
-                        </p>
+                    </div>
+                  );
+                })}
+              </div>
+              <h3 className="mt-6 text-sm font-bold text-[#ffb84d]" style={{ fontFamily: SERIF }}>
+                開拓・カゴ・ガイド
+              </h3>
+              <div className="mt-2 space-y-3">
+                {ITEM_ORDER.map((itemId) => {
+                  const def = ITEM_DEFS[itemId];
+                  const owned = wallet?.items[itemId] ?? false;
+                  const needsFirst =
+                    def.requires != null &&
+                    !(wallet?.items[def.requires] ?? false);
+                  const affordable =
+                    wallet != null && wallet.points >= def.price;
+                  return (
+                    <div
+                      key={itemId}
+                      className={`rounded-2xl border p-4 ${
+                        owned
+                          ? "border-[#87a860]/70 bg-[#87a860]/10"
+                          : "border-[#3d4a78] bg-[#1e2747]/88"
+                      }`}
+                    >
+                      <div className="flex items-baseline justify-between gap-3">
+                        <h4 className="text-base font-bold" style={{ fontFamily: SERIF }}>
+                          {def.name}
+                          {owned && (
+                            <span className="ml-2 rounded-full bg-[#87a860]/30 px-2 py-0.5 text-[11px] font-bold text-[#cfe3b4]">
+                              所持
+                            </span>
+                          )}
+                        </h4>
+                        {!owned && (
+                          <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
+                            {def.price}ポイント
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-1.5 text-sm leading-relaxed text-[#d8d2c0]">
+                        {def.description}
+                      </p>
+                      {pickerDebug ? (
+                        <button
+                          type="button"
+                          aria-label={`デバッグで${def.name}の所持を切り替える（現在${owned ? "オン" : "オフ"}）`}
+                          aria-pressed={owned}
+                          disabled={debugOwnershipMutation.isPending}
+                          onClick={() =>
+                            debugOwnershipMutation.mutate({
+                              item: itemId,
+                              owned: !owned,
+                            })
+                          }
+                          className="mt-3 w-full rounded-xl border border-[#ffb84d]/70 py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#ffb84d]/15 disabled:opacity-60"
+                        >
+                          デバッグ：{owned ? "オン" : "オフ"}
+                        </button>
+                      ) : (
+                        !owned && (
+                          <button
+                            type="button"
+                            aria-label={`${def.name}を${def.price}ポイントで買う`}
+                            disabled={
+                              needsFirst ||
+                              !affordable ||
+                              buyItemMutation.isPending
+                            }
+                            onClick={() => buyItemMutation.mutate(itemId)}
+                            className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
+                          >
+                            {buyItemMutation.isPending
+                              ? "購入中…"
+                              : needsFirst
+                                ? `先に${ITEM_DEFS[def.requires as ItemId].name}`
+                                : affordable
+                                  ? `${def.name}を買う（${def.price}ポイント）`
+                                  : `あと${def.price - (wallet?.points ?? 0)}ポイント`}
+                          </button>
+                        )
                       )}
                     </div>
                   );
@@ -1601,7 +1831,7 @@ export function App() {
                 <p className="mt-3 text-sm text-[#ff9a7a]">{shopError}</p>
               )}
               <p className="mt-3 text-xs leading-relaxed text-[#b9b4a4]">
-                道具で難しさは下がらない。届く場所が広がるだけ。場面で持ち替えよう。
+                道具で難しさは下がらない。行ける場所・分かることが増えるだけ。
               </p>
             </div>
           </div>
@@ -1622,7 +1852,7 @@ export function App() {
                 <h2 className="text-lg font-bold" style={{ fontFamily: SERIF }}>
                   虫かご
                   <span className="ml-2 text-sm font-medium text-[#b9b4a4]">
-                    {cage.length}/{cageCapacity}匹
+                    {cage.length}/{cageTotalCapacity}匹
                   </span>
                 </h2>
                 <button
@@ -1696,75 +1926,103 @@ export function App() {
                     所持{wallet?.points ?? "…"}ポイント
                   </p>
                 </div>
-              ) : cage.length === 0 ? (
-                <p className="mt-4 text-sm leading-relaxed text-[#d8d2c0]">
-                  かごは空っぽ。
-                </p>
               ) : (
                 <>
-                  <ul className="mt-4 space-y-2">
-                    {cage.map((item) => {
-                      const sp = SPECIES_BY_ID[item.speciesId];
-                      const morph = morphDef(sp, item.morph);
-                      return (
-                        <li
-                          key={item.captureId}
-                          className="flex items-center gap-3 rounded-2xl border border-[#3d4a78] bg-[#1e2747]/88 p-3"
-                        >
-                          <img
-                            src={morph?.photoUrl ?? sp.photoUrl}
-                            alt=""
-                            aria-hidden
-                            className="h-11 w-11 shrink-0 rounded-lg object-cover"
-                            draggable={false}
-                          />
-                          <div className="min-w-0 flex-1">
-                            <p
-                              className="truncate text-sm font-bold"
-                              style={{ fontFamily: SERIF }}
-                            >
-                              {sp.name}
-                              {morph && (
-                                <span className="ml-1.5 text-xs font-medium text-[#cfe3b4]">
-                                  {morph.label}
-                                </span>
-                              )}
-                              {item.isNewSpecies && (
-                                <span className="ml-1.5 rounded-full bg-[#ffb84d] px-1.5 py-0.5 text-[10px] font-bold text-[#2a1e08]">
-                                  初記録
-                                </span>
-                              )}
-                            </p>
-                            <p className="text-xs text-[#b9b4a4]">
-                              {item.sex === "male" ? "雄" : "雌"}・
-                              {item.sizeMm.toFixed(1)}mm・記録
-                              <span className="font-bold tabular-nums text-[#ffb84d]">
-                                {item.recordPoints}ポイント
-                              </span>
-                            </p>
-                          </div>
-                          <button
-                            type="button"
-                            aria-label={`${sp.name}を逃がす`}
-                            disabled={releaseMutation.isPending}
-                            onClick={() =>
-                              releaseMutation.mutate(item.captureId)
-                            }
-                            className="shrink-0 rounded-xl bg-[#232a4a] px-3 py-2 text-xs font-bold text-[#d8d2c0] active:bg-[#2c3460] disabled:opacity-60"
+                  {(cageCount > 1 || cage.some((c) => c.cageIndex === 1)
+                    ? ([0, 1] as const)
+                    : ([0] as const)
+                  ).map((cageIndex) => {
+                    const items = cage.filter(
+                      (c) => c.cageIndex === cageIndex,
+                    );
+                    return (
+                      <div key={cageIndex} className="mt-4">
+                        {(cageCount > 1 ||
+                          cage.some((c) => c.cageIndex === 1)) && (
+                          <h3
+                            className="text-sm font-bold text-[#ffb84d]"
+                            style={{ fontFamily: SERIF }}
                           >
-                            逃がす
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  <p className="mt-3 text-right text-sm text-[#d8d2c0]">
-                    合計記録ポイント{" "}
-                    <span className="font-bold tabular-nums text-[#ffb84d]">
-                      {cage.reduce((n, c) => n + c.recordPoints, 0)}ポイント
-                    </span>
-                  </p>
-                  {homeAvailable ? (
+                            カゴ{cageIndex + 1}
+                            <span className="ml-2 text-xs font-medium text-[#b9b4a4]">
+                              {items.length}/{cageCapacity}匹
+                            </span>
+                          </h3>
+                        )}
+                        {items.length === 0 ? (
+                          <p className="mt-2 text-sm text-[#d8d2c0]">
+                            かごは空っぽ。
+                          </p>
+                        ) : (
+                          <ul className="mt-2 space-y-2">
+                            {items.map((item) => {
+                              const sp = SPECIES_BY_ID[item.speciesId];
+                              const morph = morphDef(sp, item.morph);
+                              return (
+                                <li
+                                  key={item.captureId}
+                                  className="flex items-center gap-3 rounded-2xl border border-[#3d4a78] bg-[#1e2747]/88 p-3"
+                                >
+                                  <img
+                                    src={morph?.photoUrl ?? sp.photoUrl}
+                                    alt=""
+                                    aria-hidden
+                                    className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                                    draggable={false}
+                                  />
+                                  <div className="min-w-0 flex-1">
+                                    <p
+                                      className="truncate text-sm font-bold"
+                                      style={{ fontFamily: SERIF }}
+                                    >
+                                      {sp.name}
+                                      {morph && (
+                                        <span className="ml-1.5 text-xs font-medium text-[#cfe3b4]">
+                                          {morph.label}
+                                        </span>
+                                      )}
+                                      {item.isNewSpecies && (
+                                        <span className="ml-1.5 rounded-full bg-[#ffb84d] px-1.5 py-0.5 text-[10px] font-bold text-[#2a1e08]">
+                                          初記録
+                                        </span>
+                                      )}
+                                    </p>
+                                    <p className="text-xs text-[#b9b4a4]">
+                                      {item.sex === "male" ? "雄" : "雌"}・
+                                      {item.sizeMm.toFixed(1)}mm・記録
+                                      <span className="font-bold tabular-nums text-[#ffb84d]">
+                                        {item.recordPoints}ポイント
+                                      </span>
+                                    </p>
+                                  </div>
+                                  <button
+                                    type="button"
+                                    aria-label={`${sp.name}を逃がす`}
+                                    disabled={releaseMutation.isPending}
+                                    onClick={() =>
+                                      releaseMutation.mutate(item.captureId)
+                                    }
+                                    className="shrink-0 rounded-xl bg-[#232a4a] px-3 py-2 text-xs font-bold text-[#d8d2c0] active:bg-[#2c3460] disabled:opacity-60"
+                                  >
+                                    逃がす
+                                  </button>
+                                </li>
+                              );
+                            })}
+                          </ul>
+                        )}
+                      </div>
+                    );
+                  })}
+                  {cage.length > 0 && (
+                    <p className="mt-3 text-right text-sm text-[#d8d2c0]">
+                      合計記録ポイント{" "}
+                      <span className="font-bold tabular-nums text-[#ffb84d]">
+                        {cage.reduce((n, c) => n + c.recordPoints, 0)}ポイント
+                      </span>
+                    </p>
+                  )}
+                  {cage.length > 0 && homeAvailable ? (
                     <button
                       type="button"
                       aria-label="かごの中身を全部記録する"
@@ -1776,11 +2034,11 @@ export function App() {
                         ? "記録しています…"
                         : "全部記録する"}
                     </button>
-                  ) : (
+                  ) : cage.length > 0 ? (
                     <p className="mt-3 rounded-xl bg-[#232a4a]/70 px-3 py-2 text-center text-sm text-[#d8d2c0]">
                       玄関で記録できる
                     </p>
-                  )}
+                  ) : null}
                 </>
               )}
             </div>
@@ -1795,7 +2053,8 @@ export function App() {
             isNewMorph={catchNovelty.isNewMorph}
             points={recordMutation.data?.points ?? null}
             cage={recordMutation.data?.cage ?? cage}
-            cageCapacity={cageCapacity}
+            cageCapacity={recordMutation.data?.capacity ?? cageCapacity}
+            cageCount={recordMutation.data?.cageCount ?? cageCount}
             saving={recordMutation.isPending || addToCageMutation.isPending}
             recordFailed={recordMutation.isError}
             error={
@@ -1945,6 +2204,17 @@ export function App() {
                 {familySpecies.map((species) => {
                   const mine = captures.filter((c) => c.speciesId === species.id);
                   const found = mine.length > 0;
+                  // Field guides unlock unrecorded species in
+                  // stages: basic = season + time, advanced =
+                  // habitat hint + song. Name and photo stay
+                  // hidden until actually recorded.
+                  const guideLevel = found
+                    ? 2
+                    : wallet?.items.guideAdvanced
+                      ? 2
+                      : wallet?.items.guideBasic
+                        ? 1
+                        : 0;
                   const maxSize = found ? Math.max(...mine.map((c) => c.sizeMm)) : null;
                   const latest = mine[0];
                   return (
@@ -1963,8 +2233,13 @@ export function App() {
                           <p className="text-xs text-[#b9b4a4]">
                             {found
                               ? `${species.scientific}／${orderOf(species)}・${species.family}`
-                              : `${species.family}／${species.place}にいるらしい`}
+                              : guideLevel >= 2
+                                ? `${species.family}／${species.place}にいるらしい`
+                                : guideLevel === 1
+                                  ? `${species.family}／未記録`
+                                  : "未記録"}
                           </p>
+                          {(found || guideLevel >= 1) && (
                           <p className="mt-1">
                             {seasonPresence(species, dayOfYear) > 0 ? (
                               <span className="rounded-full bg-[#87a860]/25 px-2 py-0.5 text-[11px] font-medium text-[#b9d69a]">
@@ -1976,8 +2251,9 @@ export function App() {
                               </span>
                             )}
                           </p>
+                          )}
                         </div>
-                        {species.audioUrl && (
+                        {species.audioUrl && (found || guideLevel >= 2) && (
                           <button
                             type="button"
                             aria-label={found ? `${species.name}の声を聴く` : "未発見の種の声を聴く"}
@@ -1993,18 +2269,22 @@ export function App() {
                           </button>
                         )}
                       </div>
-                      <SpeciesPhotoCarousel
-                        species={species}
-                        found={found}
-                        caughtMorphs={
-                          new Set(
-                            mine
-                              .map((c) => c.morph)
-                              .filter((m): m is NonNullable<typeof m> => m != null),
-                          )
-                        }
-                      />
-                      {species.morphs && (
+                      {found && (
+                        <SpeciesPhotoCarousel
+                          species={species}
+                          found={found}
+                          caughtMorphs={
+                            new Set(
+                              mine
+                                .map((c) => c.morph)
+                                .filter(
+                                  (m): m is NonNullable<typeof m> => m != null,
+                                ),
+                            )
+                          }
+                        />
+                      )}
+                      {found && species.morphs && (
                         <div className="mt-2 flex flex-wrap gap-1.5">
                           {species.morphs.map((morph) => {
                             const n = mine.filter(
@@ -2140,29 +2420,55 @@ export function App() {
                             </p>
                           )}
                         </>
-                      ) : (
-                        <p className="mt-2 text-sm leading-relaxed text-[#d8d2c0]">
-                          {species.searchHint
-                            ? species.searchHint
-                            : species.id === "tsuzure"
-                            ? "声は地面の石のそばや穴の入口から聞こえる。声の出どころまで絞ったら、石の横で「石をどける」を押そう。出てきたら逃げる前に捕ろう。"
-                            : species.id === "kuma"
-                              ? "湿った草地の巣穴から「チルッ」と間隔の長い小さな声。立ち止まって聴き、声の間隔で方向を絞ろう。"
-                              : species.id === "kantan"
-                                ? "草むらや生垣の葉の陰から「ルルルル」と連続して鳴く。人の気配に敏感で、近づくと鳴き止むのでそっと寄ろう。"
-                                : species.id === "shoryo"
-                            ? "鳴き声はない。草地を歩くと飛び出してくる。着地した場所を覚えて、そっと近づこう。"
-                            : species.id === "heriguro"
-                              ? "めったに鳴かない。茂みや生垣の葉の上を、目で探そう。翅の付け根の黒い縁取りが目印。"
-                              : species.zone === "trunk"
-                                ? "声は木の幹から聞こえる。かなり近づくまでは鳴き続け、近づきすぎると飛んで別の木へ移る。鳴いていない時間でも幹に止まっているので、姿を見つけてそっと寄り、手や網が届く高さの個体を狙おう。長網なら高いところも狙える。"
-                                : species.perch >= 1.6
-                              ? "声は聴ける。頭上から聞こえたら木の横へ行き、「木を揺らす」で落とそう。"
-                              : "声は聴ける。姿はかなり近づくまで見えないので、声で絞ってからそっと寄ろう。"}
-                          （{species.season}／{activeWindowLabel(species)}）
+                      ) : guideLevel === 0 ? (
+                        <p
+                          className="mt-2 text-2xl font-bold text-[#9aa3c4]"
+                          style={{ fontFamily: SERIF }}
+                        >
+                          ？
                         </p>
+                      ) : (
+                        <>
+                          {guideLevel >= 2 && (
+                            <p className="mt-2 text-sm leading-relaxed text-[#d8d2c0]">
+                              {species.searchHint
+                                ? species.searchHint
+                                : species.id === "tsuzure"
+                                  ? "声は地面の石のそばや穴の入口から聞こえる。声の出どころまで絞ったら、石の横で「石をどける」を押そう。出てきたら逃げる前に捕ろう。"
+                                  : species.id === "kuma"
+                                    ? "湿った草地の巣穴から「チルッ」と間隔の長い小さな声。立ち止まって聴き、声の間隔で方向を絞ろう。"
+                                    : species.id === "kantan"
+                                      ? "草むらや生垣の葉の陰から「ルルルル」と連続して鳴く。人の気配に敏感で、近づくと鳴き止むのでそっと寄ろう。"
+                                      : species.id === "shoryo"
+                                        ? "鳴き声はない。草地を歩くと飛び出してくる。着地した場所を覚えて、そっと近づこう。"
+                                        : species.id === "heriguro"
+                                          ? "めったに鳴かない。茂みや生垣の葉の上を、目で探そう。翅の付け根の黒い縁取りが目印。"
+                                          : species.zone === "trunk"
+                                            ? "声は木の幹から聞こえる。かなり近づくまでは鳴き続け、近づきすぎると飛んで別の木へ移る。鳴いていない時間でも幹に止まっているので、姿を見つけてそっと寄り、手や網が届く高さの個体を狙おう。長網なら高いところも狙える。"
+                                            : species.perch >= 1.6
+                                              ? "声は聴ける。頭上から聞こえたら木の横へ行き、「木を揺らす」で落とそう。"
+                                              : "声は聴ける。姿はかなり近づくまで見えないので、声で絞ってからそっと寄ろう。"}
+                            </p>
+                          )}
+                          <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1 text-sm">
+                            <div className="flex justify-between">
+                              <dt className="text-[#b9b4a4]">時期</dt>
+                              <dd>{species.season}</dd>
+                            </div>
+                            <div className="flex justify-between">
+                              <dt className="text-[#b9b4a4]">時間帯</dt>
+                              <dd>{activeWindowLabel(species)}</dd>
+                            </div>
+                            {guideLevel >= 2 && (
+                              <div className="col-span-2 flex justify-between">
+                                <dt className="text-[#b9b4a4]">居場所</dt>
+                                <dd>{species.place}</dd>
+                              </div>
+                            )}
+                          </dl>
+                        </>
                       )}
-                      {species.credit && (
+                      {species.credit && (found || guideLevel >= 2) && (
                         <p className="mt-2 text-[11px] leading-relaxed text-[#8f8a7c]">
                           {species.credit}
                         </p>
@@ -2365,6 +2671,7 @@ function CatchCard({
   points,
   cage,
   cageCapacity,
+  cageCount,
   saving,
   recordFailed,
   error,
@@ -2384,18 +2691,28 @@ function CatchCard({
   /** Cage as it stands now, for the full/swap decision. */
   cage: CageItem[];
   cageCapacity: number;
+  cageCount: number;
   saving: boolean;
   recordFailed: boolean;
   error: string | null;
   playingClip: boolean;
   onPlayClip: () => void;
   onChoose: (
-    choice: "keep" | "release" | { replaceCaptureId: number },
+    choice:
+      | { cageIndex: CageIndex }
+      | "release"
+      | { replaceCaptureId: number; cageIndex: CageIndex },
   ) => void;
 }) {
   const species = SPECIES_BY_ID[result.speciesId];
   const morph = morphDef(species, result.morph);
-  const cageFull = cage.length >= cageCapacity;
+  const cageSizes: [number, number] = [
+    cage.filter((c) => c.cageIndex === 0).length,
+    cage.filter((c) => c.cageIndex === 1).length,
+  ];
+  const cageFull = ([0, 1] as const)
+    .filter((i) => i < cageCount)
+    .every((i) => cageSizes[i] >= cageCapacity);
   // Full cage: 入れ替える opens the list of cage-mates to release
   // in exchange, inside the card.
   const [swapOpen, setSwapOpen] = useState(false);
@@ -2495,7 +2812,7 @@ function CatchCard({
             ) : null}
             <span className="mt-0.5 block text-xs text-[#b9b4a4]">
               {cageFull
-                ? `かごがいっぱい（${cage.length}/${cageCapacity}匹）`
+                ? `かごがいっぱい（${cage.length}/${cageCapacity * cageCount}匹）`
                 : "玄関で記録するとポイントになる"}
             </span>
           </p>
@@ -2560,6 +2877,7 @@ function CatchCard({
                         className="truncate text-sm font-bold"
                         style={{ fontFamily: SERIF }}
                       >
+                        {cageCount > 1 ? `カゴ${item.cageIndex + 1}・` : ""}
                         {sp.name}
                         {itemMorph && (
                           <span className="ml-1.5 text-xs font-medium text-[#cfe3b4]">
@@ -2585,7 +2903,10 @@ function CatchCard({
                       aria-label={`${sp.name}を逃がして入れ替える`}
                       disabled={saving}
                       onClick={() =>
-                        onChoose({ replaceCaptureId: item.captureId })
+                        onChoose({
+                          replaceCaptureId: item.captureId,
+                          cageIndex: item.cageIndex,
+                        })
                       }
                       className="shrink-0 rounded-xl bg-[#ffb84d] px-3 py-2 text-xs font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
                     >
@@ -2606,26 +2927,56 @@ function CatchCard({
             </button>
           </div>
         ) : (
-          <div className="mt-4 flex gap-3">
-            <button
-              type="button"
-              aria-label={cageFull ? "入れ替える虫を選ぶ" : "カゴに入れる"}
-              disabled={saving || !points}
-              onClick={() => (cageFull ? setSwapOpen(true) : onChoose("keep"))}
-              className="flex-1 rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
-            >
-              {saving && !points
-                ? "記録中…"
-                : cageFull
-                  ? "入れ替える"
-                  : "カゴに入れる"}
-            </button>
+          <div
+            className={`mt-4 grid gap-3 ${cageCount > 1 && !cageFull ? "grid-cols-3" : "grid-cols-2"}`}
+          >
+            {cageFull ? (
+              <button
+                type="button"
+                aria-label="入れ替える虫を選ぶ"
+                disabled={saving || !points}
+                onClick={() => setSwapOpen(true)}
+                className="rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
+              >
+                {saving && !points ? "記録中…" : "入れ替える"}
+              </button>
+            ) : (
+              ([0, 1] as const)
+                .filter((i) => i < cageCount)
+                .map((cageIndex) => (
+                  <button
+                    key={cageIndex}
+                    type="button"
+                    aria-label={
+                      cageCount > 1
+                        ? `カゴ${cageIndex + 1}に入れる`
+                        : "カゴに入れる"
+                    }
+                    disabled={
+                      saving ||
+                      !points ||
+                      cageSizes[cageIndex] >= cageCapacity
+                    }
+                    onClick={() => onChoose({ cageIndex })}
+                    className="rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4] disabled:opacity-60"
+                  >
+                    {saving && !points
+                      ? "記録中…"
+                      : cageCount > 1
+                        ? `カゴ${cageIndex + 1}に入れる`
+                        : "カゴに入れる"}
+                    <span className="block text-xs font-medium">
+                      {cageSizes[cageIndex]}/{cageCapacity}匹
+                    </span>
+                  </button>
+                ))
+            )}
             <button
               type="button"
               aria-label="逃がす"
               disabled={saving || !points}
               onClick={() => onChoose("release")}
-              className="flex-1 rounded-xl bg-[#232a4a] py-3 text-base font-bold text-[#d8d2c0] active:bg-[#2c3460] disabled:opacity-60"
+              className="rounded-xl bg-[#232a4a] py-3 text-base font-bold text-[#d8d2c0] active:bg-[#2c3460] disabled:opacity-60"
             >
               逃がす
             </button>
