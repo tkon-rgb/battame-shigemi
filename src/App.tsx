@@ -23,14 +23,14 @@ import {
   type SpeciesId,
 } from "./species";
 import {
-
-/** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.2.0";
   TOOL_DEFS,
   TOOL_ORDER,
   nextTool,
   type ToolId,
 } from "./tools";
+
+/** Shown on the title screen; bump on every published change. */
+const APP_VERSION = "0.2.0";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
