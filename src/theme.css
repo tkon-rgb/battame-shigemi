@@ -135,7 +135,7 @@
     padding: 0.25rem 0.625rem;
   }
   .left-controls {
-    bottom: 5.5rem;
+    bottom: 0.75rem;
   }
   .control-btn {
     padding: 0.5rem 0.875rem;
@@ -173,7 +173,7 @@
    them up into the strip that is always on screen. */
 @media (max-height: 340px) {
   .left-controls {
-    bottom: 4.25rem;
+    bottom: 0.5rem;
   }
   .right-controls {
     bottom: 0.5rem;
@@ -186,8 +186,7 @@
     width: 3.25rem;
   }
   .message-toast {
-    top: 6.75rem;
-    bottom: auto;
+    top: 5.25rem;
   }
   .title-heading {
     margin-top: 0.5rem;

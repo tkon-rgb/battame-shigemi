@@ -32,7 +32,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.3.9";
+const APP_VERSION = "0.4.0";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -831,9 +831,8 @@ export function App() {
         />
 
         {/* HUD (in game only; the title screen has its own menu).
-            Fixed places, nothing stacks: date/time, points and the
-            cage count in one pill at top center, 図鑑 and the view
-            toggle at top right. */}
+            Fixed places, nothing stacks: date/time and points in
+            one pill at top center, 図鑑 at top right. */}
         {started && (
         <div className="hud-bar pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3 pt-safe">
           <div className="hidden w-28 shrink-0 sm:block" aria-hidden="true" />
@@ -851,11 +850,6 @@ export function App() {
             {wallet && !debugMode && (
               <span className="whitespace-nowrap text-xs font-semibold text-[#ffb84d]">
                 {wallet.points}ポイント
-              </span>
-            )}
-            {!debugMode && (
-              <span className="whitespace-nowrap text-xs font-semibold text-[#d8d2c0]">
-                かご {cage.length}/{cageCapacity}
               </span>
             )}
             {!debugMode && !catchResult && !zukanOpen && !shopOpen && (
@@ -891,37 +885,6 @@ export function App() {
                 className="hud-btn whitespace-nowrap rounded-xl bg-[#141a33]/70 px-3.5 py-2 text-sm font-medium backdrop-blur-sm active:bg-[#232a4a]"
               >
                 図鑑
-              </button>
-            )}
-            {controlsVisible && !debugMode && (
-              <button
-                type="button"
-                aria-label={
-                  lookMode
-                    ? "視点を俯瞰に切り替える（現在：一人称）"
-                    : "視点を一人称に切り替える（現在：俯瞰）"
-                }
-                aria-pressed={lookMode}
-                onClick={() => {
-                  const entering = !lookMode;
-                  gameRef.current?.setLookMode(entering);
-                  // This click is the user gesture pointer lock
-                  // needs: engage it right away so the cursor is
-                  // hidden from the first moment of first person.
-                  if (entering) requestLockRef.current?.();
-                }}
-                className={`flex h-11 w-11 flex-col items-center justify-center rounded-full leading-none shadow-lg ${
-                  lookMode
-                    ? "bg-[#ffb84d] text-[#2a1e08]"
-                    : "bg-[#141a33]/70 text-[#f2ead8] backdrop-blur-sm"
-                }`}
-              >
-                <span aria-hidden="true" className="text-base">
-                  🎥
-                </span>
-                <span aria-hidden="true" className="mt-0.5 text-[8px] font-bold">
-                  {lookMode ? "一人称" : "俯瞰"}
-                </span>
               </button>
             )}
             {debugMode && (
@@ -962,9 +925,9 @@ export function App() {
           </div>
         )}
 
-        {/* Message toast: one line at bottom center. */}
+        {/* Message toast: one line at top center, under the HUD pill. */}
         {message && started && !catchResult && !catchBanner && (
-          <div className="message-toast pointer-events-none absolute inset-x-0 bottom-28 z-20 flex justify-center px-4 landscape:bottom-20">
+          <div className="message-toast pointer-events-none absolute inset-x-0 top-28 z-20 flex justify-center px-4 landscape:top-20">
             <p className="max-w-[62vw] overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-[#141a33]/78 px-4 py-1.5 text-center text-sm backdrop-blur-sm">
               {message}
             </p>
@@ -1362,14 +1325,15 @@ export function App() {
         )}
 
         {/* Controls, each in a fixed place so nothing stacks:
-            道具・かご small at bottom left above the stick area,
-            the big catch button alone at bottom right with そっと歩く
-            up-left of it and the one contextual button (record /
-            tree / stone) in the slot above it. */}
+            道具・かご small at the bottom-left corner, the big
+            catch button alone at bottom right with そっと歩く in
+            the slot above it, the one contextual button (record /
+            tree / stone) up-left of it, and the view toggle above
+            そっと歩く. */}
         {controlsVisible && (
           <div className="pointer-events-none absolute inset-0 z-20">
             {!debugMode && (
-              <div className="left-controls absolute bottom-36 left-4 flex gap-2 landscape:bottom-24">
+              <div className="left-controls absolute bottom-4 left-4 flex gap-2 pb-safe landscape:bottom-3">
                 <button
                   type="button"
                   aria-label="道具画面を開く（ポイントで網や長網を買う）"
@@ -1399,12 +1363,43 @@ export function App() {
             )}
             <div className="right-controls absolute bottom-4 right-4 pb-safe landscape:bottom-3">
               <div className="relative">
+            {!debugMode && (
+              <button
+                type="button"
+                aria-label={
+                  lookMode
+                    ? "視点を俯瞰に切り替える（現在：一人称）"
+                    : "視点を一人称に切り替える（現在：俯瞰）"
+                }
+                aria-pressed={lookMode}
+                onClick={() => {
+                  const entering = !lookMode;
+                  gameRef.current?.setLookMode(entering);
+                  // This click is the user gesture pointer lock
+                  // needs: engage it right away so the cursor is
+                  // hidden from the first moment of first person.
+                  if (entering) requestLockRef.current?.();
+                }}
+                className={`view-toggle-btn pointer-events-auto absolute bottom-[calc(100%+4.75rem)] right-0 flex h-11 w-11 flex-col landscape:bottom-[calc(100%+4rem)] items-center justify-center rounded-full leading-none shadow-lg ${
+                  lookMode
+                    ? "bg-[#ffb84d] text-[#2a1e08]"
+                    : "bg-[#141a33]/70 text-[#f2ead8] backdrop-blur-sm"
+                }`}
+              >
+                <span aria-hidden="true" className="text-base">
+                  🎥
+                </span>
+                <span aria-hidden="true" className="mt-0.5 text-[8px] font-bold">
+                  {lookMode ? "一人称" : "俯瞰"}
+                </span>
+              </button>
+            )}
                 {shownContext === "shake" && (
                   <button
                     type="button"
                     aria-label="木を揺らす"
                     onClick={() => gameRef.current?.shakeBranch()}
-                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-full right-0 mb-3 whitespace-nowrap rounded-full bg-[#87a860] px-4 py-3 text-sm font-bold text-[#14240c] shadow-lg active:bg-[#769552] landscape:py-2"
+                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#87a860] px-4 py-3 text-sm font-bold text-[#14240c] shadow-lg active:bg-[#769552] landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
                   >
                     木を揺らす
                   </button>
@@ -1414,7 +1409,7 @@ export function App() {
                     type="button"
                     aria-label="石をどける"
                     onClick={() => gameRef.current?.flipStone()}
-                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-full right-0 mb-3 whitespace-nowrap rounded-full bg-[#8d8d84] px-4 py-3 text-sm font-bold text-[#1c1c18] shadow-lg active:bg-[#7a7a72] landscape:py-2"
+                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#8d8d84] px-4 py-3 text-sm font-bold text-[#1c1c18] shadow-lg active:bg-[#7a7a72] landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
                   >
                     石をどける
                   </button>
@@ -1424,7 +1419,7 @@ export function App() {
                     type="button"
                     aria-label={`かごの中身を家で記録する（${cage.length}匹）`}
                     onClick={openCage}
-                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-full right-0 mb-3 whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] landscape:py-2"
+                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
                   >
                     家で記録する（{cage.length}匹）
                   </button>
@@ -1434,7 +1429,7 @@ export function App() {
                   aria-label="そっと歩く"
                   aria-pressed={sneaking}
                   onClick={toggleSneak}
-                  className={`control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full px-3.5 py-2.5 text-sm font-bold shadow-lg landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2 ${
+                  className={`control-btn pointer-events-auto absolute bottom-full right-0 mb-3 whitespace-nowrap rounded-full px-3.5 py-2.5 text-sm font-bold shadow-lg landscape:py-2 ${
                     sneaking
                       ? "bg-[#87a860] text-[#14240c]"
                       : "bg-[#1e2747]/88 text-[#f2ead8] backdrop-blur-sm"
