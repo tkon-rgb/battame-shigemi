@@ -81,7 +81,9 @@ export interface EatenNotice {
   speciesId: SpeciesId;
 }
 
-/** Tettigoniidae in the cage eat smaller cage-mates over time.
+/** Carnivorous-leaning katydids in the cage eat smaller
+ *  cage-mates over time. Herbivorous tettigoniids (tsuyumushi,
+ *  sesuji, heriguro, aomatsu, kusakiri) never do.
  *  No warning is shown beforehand; the loss is reported when
  *  the cage panel is next opened (2026-12-22 design decision,
  *  display added the same night). */
@@ -92,12 +94,8 @@ const CARNIVORE_IDS: ReadonlySet<string> = new Set([
   "hayashi",
   "sasakiri",
   "yabukiri",
-  "sesuji",
-  "kusakiri",
   "hoshi",
-  "tsuyumushi",
-  "heriguro",
-  "aomatsu",
+  "kutsuwamushi",
 ]);
 
 /** Cicadas are never eaten (too big / not prey in this game). */

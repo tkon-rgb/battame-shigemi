@@ -236,6 +236,24 @@ describe("static save store", () => {
     expect(store3.consumeEatenNotices().eaten).toEqual([]);
   });
 
+  it("herbivorous katydids never eat cage-mates", () => {
+    for (const herbivore of [
+      "tsuyumushi",
+      "sesuji",
+      "heriguro",
+      "aomatsu",
+      "kusakiri",
+    ] as const) {
+      const store = createSaveStore(memoryStorage());
+      catchOne(store, herbivore, 35);
+      catchOne(store, "onbu", 25);
+      expect(
+        store.tickCagePredation({ random: () => 0 }).cage,
+      ).toHaveLength(2);
+      expect(store.consumeEatenNotices().eaten).toEqual([]);
+    }
+  });
+
   it("keeps unreported eaten notices across a reload", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
