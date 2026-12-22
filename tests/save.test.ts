@@ -52,7 +52,11 @@ describe("static save store", () => {
       equippedTool: "hand",
       justGranted: false,
     });
-    expect(store.getProgress().dayOfYear).toBe(217);
+    expect(store.getProgress()).toEqual({
+      dayOfYear: 201, // Jul 20
+      clockMin: 360, // 6:00
+      debugMode: false,
+    });
     expect(store.listCaptures({ limit: 500 }).captures).toEqual([]);
     expect(store.getCage()).toEqual({ cage: [], capacity: 5 });
   });
@@ -470,12 +474,26 @@ describe("static save store", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     catchOne(store, "emma", 25);
-    store.setProgress({ dayOfYear: 255 });
-    expect(createSaveStore(storage).getProgress().dayOfYear).toBe(255);
+    store.setProgress({ dayOfYear: 255, clockMin: 1234, debugMode: true });
+    expect(createSaveStore(storage).getProgress()).toEqual({
+      dayOfYear: 255,
+      clockMin: 1234,
+      debugMode: true,
+    });
+    // Partial updates leave the other fields alone.
+    store.setProgress({ clockMin: 60 });
+    expect(createSaveStore(storage).getProgress()).toEqual({
+      dayOfYear: 255,
+      clockMin: 60,
+      debugMode: true,
+    });
+    expect(() => store.setProgress({ clockMin: 1440 })).toThrow();
     expect(() => store.setProgress({ dayOfYear: 100 })).toThrow();
 
     const reset = store.resetSave();
-    expect(reset.dayOfYear).toBe(217);
+    expect(reset.dayOfYear).toBe(201);
+    expect(reset.clockMin).toBe(360);
+    expect(reset.debugMode).toBe(false);
     expect(reset.wallet).toMatchObject({
       points: 0,
       ownedTool: "hand",

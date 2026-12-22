@@ -920,6 +920,7 @@ const GRASS_ZONES: GrassZone[] = [
     hue: [0.235, 0.285], saturation: [0.3, 0.46], lightness: [0.78, 0.94],
     tilt: 0.045,
     accept: (x, z) =>
+      !inRect(x, z, 14.6, 17.1, 20.8, 22.2) && // west doorstep approach
       !nearAny(x, z, [[23, 25.2, 0.62], [14.5, 24.5, 0.45]]),
   },
   {
@@ -1072,7 +1073,7 @@ function grassExcluded(x: number, z: number): boolean {
     inRect(x, z, -5.75, 10.75, 26.25, 34.5) || // south riverbank
     inRect(x, z, 13.35, 24.5, 30.65, 34.5) || // bare gravel
     inRect(x, z, -4.75, 11.05, 23.55, 27.05) || // dry ground strip
-    inRect(x, z, 15.95, 23.05, 18.65, 24.35) || // house
+    inRect(x, z, 16.65, 22.35, 17.95, 25.05) || // house (west-facing: 5 wide, 6.4 deep)
     inRect(x, z, 7.85, 10.15, -12.6, 12.6) || // hedge interior
     x < -19.35 || x > 23.35 || z > 33.35 // river banks
   );
@@ -1426,7 +1427,7 @@ export interface World {
   /** House wall/roof/window/door materials. The overhead camera
    *  looks from the south and the front door faces north, so the
    *  game fades these while the player is on the house's north
-   *  side, or the house hides the player standing at the door. */
+   *  side, where the house would hide them from the camera. */
   houseMats: THREE.MeshStandardMaterial[];
   stars: THREE.Points;
   /** Crossed-card grass tufts across the satoyama (see
@@ -2412,7 +2413,10 @@ export function buildWorld(scene: THREE.Scene): World {
     });
   }
 
-  // House in the southeast garden
+  // House in the southeast garden, front door facing west
+  // (screen-left): the group is rotated a quarter turn so the
+  // door and windows, modelled on the local north wall (-z),
+  // end up on the west wall. Footprint becomes 5 (x) by 6.4 (z).
   const house = new THREE.Group();
   const wallMat = new THREE.MeshStandardMaterial({ color: "#e6dbc4", roughness: 0.9 });
   const walls = new THREE.Mesh(new THREE.BoxGeometry(6.4, 3.1, 5), wallMat);
@@ -2443,11 +2447,10 @@ export function buildWorld(scene: THREE.Scene): World {
   house.add(door);
   const houseMats = [wallMat, roofMat, windowMat, doorMat];
   house.position.set(19.5, 0, 21.5);
+  house.rotation.y = Math.PI / 2;
   group.add(house);
-  // The walls themselves (6.4 x 5). The old circle (r 3.9) left a
-  // metre of invisible wall beside every wall and kept the player
-  // 1.7m from the front door they start in front of.
-  colliders.push({ x: 19.5, z: 21.5, r: 0, hx: 3.2, hz: 2.5 });
+  // The walls themselves, rotated: 5 across (x) by 6.4 deep (z).
+  colliders.push({ x: 19.5, z: 21.5, r: 0, hx: 2.5, hz: 3.2 });
 
   // Garden fence + flower beds
   const fenceMat = new THREE.MeshStandardMaterial({ color: "#8a6a4a", roughness: 1 });

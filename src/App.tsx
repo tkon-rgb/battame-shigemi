@@ -31,7 +31,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.3.2";
+const APP_VERSION = "0.3.3";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -63,6 +63,14 @@ export function App() {
   const [started, setStarted] = useState(false);
   const [startChoice, setStartChoice] = useState(2); // 夕方17:30
   const [debugMode, setDebugMode] = useState(false);
+  // Debug mode (title toggle, saved): 出かける opens the month/time
+  // picker as before. Normal mode continues from the saved date
+  // and time; a new save starts Jul 20, 6:00.
+  const [pickerDebug, setPickerDebug] = useState(false);
+  const [savedClockMin, setSavedClockMin] = useState(360);
+  const startedRef = useRef(false);
+  const dayOfYearRef = useRef(DEFAULT_DAY);
+  const lastSavedClockRef = useRef<number | null>(null);
   const [debugInfo, setDebugInfo] = useState<string | null>(null);
   const [dayOfYear, setDayOfYear] = useState(DEFAULT_DAY);
   const [shakeAvailable, setShakeAvailable] = useState(false);
@@ -156,7 +164,11 @@ export function App() {
     queryFn: () => api.getProgress({}),
   });
   const progressMutation = useMutation({
-    mutationFn: (day: number) => api.setProgress({ dayOfYear: day }),
+    mutationFn: (args: {
+      dayOfYear?: number;
+      clockMin?: number;
+      debugMode?: boolean;
+    }) => api.setProgress(args),
   });
   const progressMutateRef = useRef(progressMutation.mutate);
   progressMutateRef.current = progressMutation.mutate;
@@ -245,8 +257,19 @@ export function App() {
     },
   });
 
-  // Restore the saved season date once it loads.
+  // Restore the saved season date, time and debug toggle once loaded.
   const savedDay = progressQuery.data?.dayOfYear;
+  const savedProgressClock = progressQuery.data?.clockMin;
+  const savedPickerDebug = progressQuery.data?.debugMode;
+  useEffect(() => {
+    if (savedProgressClock != null) {
+      setSavedClockMin(savedProgressClock);
+      if (!startedRef.current) {
+        gameRef.current?.setPreviewTime(savedProgressClock);
+      }
+    }
+    if (savedPickerDebug != null) setPickerDebug(savedPickerDebug);
+  }, [savedProgressClock, savedPickerDebug]);
   const outingOpenRef = useRef(false);
   outingOpenRef.current = outingOpen;
   useEffect(() => {
@@ -271,7 +294,12 @@ export function App() {
       gameRef.current?.setTool(result.wallet.equippedTool);
       setExpandedSpecies(new Set());
       setDayOfYear(result.dayOfYear);
+      dayOfYearRef.current = result.dayOfYear;
+      setSavedClockMin(result.clockMin);
+      setPickerDebug(result.debugMode);
+      lastSavedClockRef.current = result.clockMin;
       gameRef.current?.setDate(result.dayOfYear);
+      gameRef.current?.setPreviewTime(result.clockMin);
       setResetError(null);
       setResetDone(true);
     },
@@ -305,9 +333,22 @@ export function App() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const game = new Game(canvas, {
-      onClock: (label, ph) => {
+      onClock: (label, ph, minutes) => {
         setClock(label);
         setPhase(ph);
+        // Normal mode continues from the saved time, so keep it
+        // saved as the clock runs (every 5 game minutes is plenty;
+        // the date itself is saved at midnight via onDate).
+        if (startedRef.current) {
+          const last = lastSavedClockRef.current;
+          if (last == null || Math.abs(minutes - last) >= 5) {
+            lastSavedClockRef.current = minutes;
+            progressMutateRef.current({
+              dayOfYear: dayOfYearRef.current,
+              clockMin: minutes,
+            });
+          }
+        }
       },
       onCatchStart: () => {
         // The in-world catch action plays first; the card comes after.
@@ -342,7 +383,8 @@ export function App() {
       },
       onDate: (day, _label, save) => {
         setDayOfYear(day);
-        if (save) progressMutateRef.current(day);
+        dayOfYearRef.current = day;
+        if (save) progressMutateRef.current({ dayOfYear: day });
       },
       onShakeAvailable: (available) => setShakeAvailable(available),
       onStoneAvailable: (available) => setStoneAvailable(available),
@@ -466,11 +508,12 @@ export function App() {
     if (option) gameRef.current?.setPreviewTime(option.minutes);
   };
 
-  const startGame = async () => {
+  const startGame = async (minutes: number) => {
     setStarted(true);
-    const option = START_OPTIONS[startChoice] ?? START_OPTIONS[2];
+    startedRef.current = true;
+    lastSavedClockRef.current = minutes;
     gameRef.current?.setTool(equippedTool);
-    await gameRef.current?.start(option.minutes);
+    await gameRef.current?.start(minutes);
     // The outing starts overhead; 視点切替 drops to eye level
     // (first person) whenever the player wants it.
   };
@@ -504,13 +547,29 @@ export function App() {
     gameRef.current?.setPreviewTime(option.minutes);
   };
 
-  /** Confirm: the chosen month becomes the saved season date. */
+  /** Confirm (debug mode): the chosen month/time become the saved
+   *  season date and time, as before. */
   const confirmOuting = () => {
     setOutingOpen(false);
-    if (outingDay !== outingBaseRef.current.day) {
-      progressMutation.mutate(outingDay);
-    }
-    void startGame();
+    const option = START_OPTIONS[startChoice] ?? START_OPTIONS[2];
+    progressMutation.mutate({
+      dayOfYear: outingDay,
+      clockMin: option.minutes,
+    });
+    void startGame(option.minutes);
+  };
+
+  /** 出かける: debug mode picks month/time; normal mode just
+   *  continues from the saved date and time. */
+  const goOuting = () => {
+    if (pickerDebug) openOuting();
+    else void startGame(savedClockMin);
+  };
+
+  const togglePickerDebug = () => {
+    const next = !pickerDebug;
+    setPickerDebug(next);
+    progressMutation.mutate({ debugMode: next });
   };
 
   const startOption = START_OPTIONS[startChoice] ?? START_OPTIONS[2];
@@ -890,8 +949,12 @@ export function App() {
             <div className="title-menu-in title-menu relative mx-auto w-full max-w-md px-6 pb-safe-or-8 landscape:mx-0 landscape:w-80 landscape:shrink-0 landscape:pb-0 landscape:pr-safe-or-8">
               <button
                 type="button"
-                aria-label="出かける（月と時間帯を選ぶ）"
-                onClick={openOuting}
+                aria-label={
+                  pickerDebug
+                    ? "出かける（月と時間帯を選ぶ）"
+                    : "出かける（続きから）"
+                }
+                onClick={goOuting}
                 className="w-full rounded-2xl bg-[#ffb84d] py-4 text-lg font-bold text-[#2a1e08] shadow-[0_10px_28px_rgba(20,26,51,0.55)] active:bg-[#f5a83a] landscape:py-3"
               >
                 出かける
@@ -937,6 +1000,19 @@ export function App() {
                   className="rounded-full border border-[#3d4a78]/80 bg-[#141a33]/55 px-4 py-1.5 text-xs font-medium text-[#c9a39a] backdrop-blur-sm active:bg-[#232a4a] active:text-[#e08a7a]"
                 >
                   セーブデータをリセット
+                </button>
+                <button
+                  type="button"
+                  aria-label="デバッグモードを切り替える（月と時間帯を選んで出かける）"
+                  aria-pressed={pickerDebug}
+                  onClick={togglePickerDebug}
+                  className={`ml-2 rounded-full border px-4 py-1.5 text-xs font-medium backdrop-blur-sm ${
+                    pickerDebug
+                      ? "border-[#ffb84d]/80 bg-[#ffb84d]/20 text-[#ffb84d]"
+                      : "border-[#3d4a78]/80 bg-[#141a33]/55 text-[#8f96b8] active:bg-[#232a4a]"
+                  }`}
+                >
+                  デバッグ{pickerDebug ? "：オン" : ""}
                 </button>
                 <p className="mt-2 text-[11px] text-[#8f96b8] drop-shadow-[0_1px_6px_rgba(20,26,51,0.9)]">
                   v{APP_VERSION}
@@ -1110,7 +1186,7 @@ export function App() {
                 探し方
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・鳴く時間帯・場所・高さは種ごとに違います。図鑑の「時間帯」を見て、出かける月と時刻を選びましょう</li>
+                <li>・鳴く時間帯・場所・高さは種ごとに違います。図鑑の「時間帯」を見て、狙う時刻に探しましょう</li>
                 <li>・セミは幹に止まって鳴き続け、近づきすぎると飛んで移ります。そっと近づいて、届く高さの個体を狙いましょう</li>
                 <li>・鳴かないバッタは歩いて飛び出させ、着地先を覚えてそっと近づきます。夜は植物の上で休むのでライトで見つかります</li>
                 <li>・木の上の声は「木を揺らす」で落とします。石のそばの声は「石をどける」で出します</li>
@@ -1139,7 +1215,7 @@ export function App() {
                 <li>・移動は画面左側を触るとスティックが出ます。右下の🎥で俯瞰と一人称を切り替えられます</li>
                 <li>・一人称では右側ドラッグで見回します。移動・捕る・そっと歩く・木を揺らす・石をどけるは全部使えます</li>
                 <li>・PCはWASD移動、スペースで捕る、Shiftでそっと歩く、Eで木／石、L・Fで視点切替</li>
-                <li>・時間は止まらず進み続け、0時で翌日になります。「30分進める」「翌週へ」も使えます</li>
+                <li>・時間は止まらず進み続け、0時で翌日になります。日付と時刻は保存され、次回も続きから始まります（7月20日の朝から始まり、11月10日の次は新しい夏に戻ります）。「30分進める」「翌週へ」も使えます</li>
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1154,10 +1230,14 @@ export function App() {
               <div className="mb-6 mt-8">
                 <button
                   type="button"
-                  aria-label="出かける（月と時間帯を選ぶ）"
+                  aria-label={
+                    pickerDebug
+                      ? "出かける（月と時間帯を選ぶ）"
+                      : "出かける（続きから）"
+                  }
                   onClick={() => {
                     setHowToOpen(false);
-                    openOuting();
+                    goOuting();
                   }}
                   className="w-full rounded-2xl bg-[#ffb84d] py-3.5 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a]"
                 >

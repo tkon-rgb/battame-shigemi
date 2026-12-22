@@ -43,7 +43,7 @@ export interface CatchResult {
 }
 
 export interface GameEvents {
-  onClock: (label: string, phase: string) => void;
+  onClock: (label: string, phase: string, minutes: number) => void;
   /** The net connected; the in-world catch action is playing. */
   onCatchStart: (speciesId: SpeciesId) => void;
   /** The catch action finished; show the record card now. */
@@ -98,8 +98,10 @@ function voiceVolume(sp: Species, dist: number): number {
  */
 const CATCH_CARD_VOICE_SCALE = 0.25;
 
-/** Default outing start (the title screen offers 朝/昼/夕方/夜). */
-const START_MIN = 1050; // 17:30
+/** A new save starts on the first morning of the season; after
+ *  that, normal mode continues from the saved date and time, and
+ *  only debug mode offers the 朝/昼/夕方/夜 picker. */
+const START_MIN = 360; // 6:00
 const DAY_MIN = 1440;
 /**
  * Clock speed, unchanged by the 24時間化 (2026-12-16): the old
@@ -112,7 +114,7 @@ const CLOCK_MIN_PER_SEC = 210 / 480;
 
 export const SEASON_START = 201;
 export const SEASON_END = 314;
-export const DEFAULT_DAY = 217; // Aug 5
+export const DEFAULT_DAY = 201; // Jul 20, season start
 const WALK_SPEED = 3.4;
 const SNEAK_SPEED = 1.15;
 /** Player body radius added to every collider footprint (the torso
@@ -121,12 +123,13 @@ const SNEAK_SPEED = 1.15;
 const PLAYER_RADIUS = 0.3;
 /**
  * Where an outing begins: just outside the house's front door
- * (the house sits at 19.5, 21.5 with its door on the north wall),
- * facing north across the garden toward the satoyama. The title
- * screen still frames the player on the south path; start() and
- * advanceWeek() place the player here.
+ * (the house sits at 19.5, 21.5 with its door on the west wall),
+ * facing west across the garden. The title screen still frames
+ * the player on the south path; start() and advanceWeek() place
+ * the player here. Facing west is atan2(-1, 0) = -PI/2.
  */
-const DOORSTEP = { x: 19.5, z: 17.5 };
+const DOORSTEP = { x: 15.5, z: 21.5 };
+const DOOR_FACING = -Math.PI / 2;
 
 /**
  * Net swing: a horizontal sweep (薙ぎ払い), not an overhead chop. The net
@@ -667,8 +670,9 @@ export class Game {
   private lookMode = false;
   /** House opacity, eased toward its target in updateCamera: the
    *  overhead camera looks from the south, so while the player is
-   *  on the house's north side (starting at the front door) the
-   *  house fades translucent instead of hiding the player. */
+   *  on the house's north side the house fades translucent
+   *  instead of hiding the player. (The west doorstep itself is
+   *  beside the house, not behind it, so it stays solid there.) */
   private houseOpacity = 1;
   private lookYaw = Math.PI;
   private lookPitch = -0.06;
@@ -835,11 +839,11 @@ export class Game {
     if (startMin != null && !this.debug) {
       this.clockMin = startMin;
       // Step out of the front door: the outing starts at the
-      // doorstep, facing north into the garden.
+      // doorstep, facing west into the garden.
       this.playerPos.set(DOORSTEP.x, 0, DOORSTEP.z);
       this.playerVel.set(0, 0, 0);
-      this.facing = Math.PI;
-      this.lookYaw = Math.PI;
+      this.facing = DOOR_FACING;
+      this.lookYaw = DOOR_FACING;
       this.player.group.position.copy(this.playerPos);
       this.player.group.rotation.y = this.facing;
       this.updateCamera(1);
@@ -879,14 +883,15 @@ export class Game {
       // Say who is out at this hour, or the missing voices of the
       // other half of the day read as missing insects.
       const sunset = sunsetMin(this.dayOfYear);
-      const message =
+      const hint =
         startMin < 600
-          ? "朝6時、玄関を出た。草むらでは昼の虫が鳴き始める。夜の虫は夕方まで待とう"
+          ? "草むらでは昼の虫が鳴き始める。夜の虫は夕方まで待とう"
           : startMin < 900
-            ? "昼11時、玄関を出た。日差しの中で昼の虫を探そう。南の河原や水田では、鳴かないバッタが飛び出す。夕方になると夜の声が増える"
+            ? "日差しの中で昼の虫を探そう。南の河原や水田では、鳴かないバッタが飛び出す。夕方になると夜の声が増える"
             : startMin < sunset
-              ? "17時半、玄関を出た。夜の虫は日が沈むころから鳴き出す"
-              : "夜8時、玄関を出た。ヘッドライトを点けて、声を頼りに探そう。鳴かないバッタは植物の上で休んでいる";
+              ? "夜の虫は日が沈むころから鳴き出す"
+              : "ヘッドライトを点けて、声を頼りに探そう。鳴かないバッタは植物の上で休んでいる";
+      const message = `${dateLabel(this.dayOfYear)} ${clockLabel(startMin)}、玄関を出た。${hint}`;
       this.announce(`start-${startMin}`, message);
     }
   }
@@ -1054,14 +1059,14 @@ export class Game {
     }
     this.dayOfYear = next;
     // Keep whichever view the player is in (first person is the main
-    // one now); just face the head north again at the doorstep.
+    // one now); just face the head west again at the doorstep.
     if (this.lookMode) {
-      this.lookYaw = Math.PI;
+      this.lookYaw = DOOR_FACING;
       this.lookPitch = -0.06;
     }
     this.playerPos.set(DOORSTEP.x, 0, DOORSTEP.z);
     this.playerVel.set(0, 0, 0);
-    this.facing = Math.PI;
+    this.facing = DOOR_FACING;
     this.swingT = -1;
     this.swingCooldown = 0;
     this.catchSeq = null;
@@ -1611,7 +1616,7 @@ export class Game {
     const label = clockLabel(this.clockMin);
     if (force || label !== this.lastClockLabel) {
       this.lastClockLabel = label;
-      this.events.onClock(label, phaseLabel(this.clockMin, this.dayOfYear));
+      this.events.onClock(label, phaseLabel(this.clockMin, this.dayOfYear), this.clockMin);
     }
   }
 
@@ -3513,7 +3518,8 @@ export class Game {
       b < 0.5 &&
       this.playerPos.z < 21.5 &&
       this.playerPos.z > 9 &&
-      Math.abs(this.playerPos.x - 19.5) < 7.5;
+      this.playerPos.x > 16.3 &&
+      this.playerPos.x < 22.7;
     const houseTarget = houseBlocks ? 0.18 : 1;
     this.houseOpacity =
       dt >= 1

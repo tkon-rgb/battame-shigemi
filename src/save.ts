@@ -20,8 +20,10 @@ import type { MorphId, SpeciesId } from "./species";
 
 export const SAVE_KEY = "battame-shigemi:save:v1";
 
-/** Season window the game plays in: late July to mid November. */
-export const DEFAULT_DAY = 217; // Aug 5
+/** Season window the game plays in: Jul 20 to Nov 10. A new save
+ *  (and a reset) starts on the first morning of the season. */
+export const DEFAULT_DAY = 201; // Jul 20
+export const DEFAULT_CLOCK_MIN = 360; // 6:00
 
 export interface Capture {
   id: number;
@@ -114,6 +116,11 @@ interface StoredSave {
   /** Null until first read, so the existing-records grant can apply. */
   wallet: StoredWallet | null;
   dayOfYear: number | null;
+  /** Time of day in minutes; absent in pre-v0.3.3 saves. */
+  clockMin: number | null;
+  /** Debug mode: pick month/time on the outing screen instead of
+   *  continuing from the saved date and time. Default off. */
+  debugMode: boolean;
   nextCaptureId: number;
   /** Cage contents; absent in pre-v0.3.0 saves. */
   cage: CageItem[];
@@ -142,6 +149,8 @@ function freshSave(): StoredSave {
     captures: [],
     wallet: null,
     dayOfYear: null,
+    clockMin: null,
+    debugMode: false,
     nextCaptureId: 1,
     cage: [],
     eaten: [],
@@ -234,6 +243,13 @@ function parseSave(raw: string | null): StoredSave {
       parsed.dayOfYear <= 335
         ? Math.trunc(parsed.dayOfYear)
         : null;
+    const clockMin =
+      typeof parsed.clockMin === "number" &&
+      parsed.clockMin >= 0 &&
+      parsed.clockMin < 1440
+        ? Math.floor(parsed.clockMin)
+        : null;
+    const debugMode = parsed.debugMode === true;
     const maxId = captures.reduce((max, c) => Math.max(max, c.id), 0);
     const nextCaptureId =
       typeof parsed.nextCaptureId === "number" &&
@@ -285,6 +301,8 @@ function parseSave(raw: string | null): StoredSave {
       captures,
       wallet,
       dayOfYear,
+      clockMin,
+      debugMode,
       nextCaptureId,
       cage,
       eaten,
@@ -355,9 +373,18 @@ export interface SaveStore {
   getWallet(): { wallet: Wallet };
   buyTool(args: { tool: "net" | "longnet" }): { wallet: Wallet };
   equipTool(args: { tool: ToolId }): { wallet: Wallet };
-  getProgress(): { dayOfYear: number };
-  setProgress(args: { dayOfYear: number }): { dayOfYear: number };
-  resetSave(): { dayOfYear: number; wallet: Wallet };
+  getProgress(): { dayOfYear: number; clockMin: number; debugMode: boolean };
+  setProgress(args: {
+    dayOfYear?: number;
+    clockMin?: number;
+    debugMode?: boolean;
+  }): { dayOfYear: number; clockMin: number; debugMode: boolean };
+  resetSave(): {
+    dayOfYear: number;
+    clockMin: number;
+    debugMode: boolean;
+    wallet: Wallet;
+  };
 }
 
 /**
@@ -665,27 +692,54 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     },
 
     getProgress() {
-      return { dayOfYear: load().dayOfYear ?? DEFAULT_DAY };
+      const save = load();
+      return {
+        dayOfYear: save.dayOfYear ?? DEFAULT_DAY,
+        // Pre-v0.3.3 saves have a date but no saved time; they used
+        // to start at the picked time (17:30 by default), so keep
+        // that rather than dropping them into the morning.
+        clockMin:
+          save.clockMin ?? (save.dayOfYear == null ? DEFAULT_CLOCK_MIN : 1050),
+        debugMode: save.debugMode,
+      };
     },
 
     setProgress(args) {
       if (
-        !Number.isInteger(args.dayOfYear) ||
-        args.dayOfYear < 190 ||
-        args.dayOfYear > 335
+        args.dayOfYear != null &&
+        (!Number.isInteger(args.dayOfYear) ||
+          args.dayOfYear < 190 ||
+          args.dayOfYear > 335)
       ) {
         throw new Error("季節の日付が範囲外です");
       }
+      if (
+        args.clockMin != null &&
+        (!Number.isFinite(args.clockMin) ||
+          args.clockMin < 0 ||
+          args.clockMin >= 1440)
+      ) {
+        throw new Error("時刻が範囲外です");
+      }
       const save = load();
-      save.dayOfYear = args.dayOfYear;
+      if (args.dayOfYear != null) save.dayOfYear = args.dayOfYear;
+      if (args.clockMin != null) save.clockMin = Math.floor(args.clockMin);
+      if (args.debugMode != null) save.debugMode = args.debugMode;
       persist(save);
-      return { dayOfYear: args.dayOfYear };
+      return {
+        dayOfYear: save.dayOfYear ?? DEFAULT_DAY,
+        clockMin:
+          save.clockMin ?? (save.dayOfYear == null ? DEFAULT_CLOCK_MIN : 1050),
+        debugMode: save.debugMode,
+      };
     },
 
     resetSave() {
       storage.removeItem(SAVE_KEY);
       return {
         dayOfYear: DEFAULT_DAY,
+        clockMin: DEFAULT_CLOCK_MIN,
+        debugMode: false,
         wallet: {
           points: 0,
           ownedTool: "hand",
