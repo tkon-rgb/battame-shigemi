@@ -34,7 +34,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.5.1";
+const APP_VERSION = "0.5.2";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 

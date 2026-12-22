@@ -2573,6 +2573,13 @@ export class Game {
       // A missed swing startles whatever is close — including flushing a
       // grasshopper that was hiding in the grass. Thrashing a bare
       // hand through the grass scares more, from farther off.
+      // The insect you actually swung at must bolt: anything in
+      // front within ~3.5m flees for certain, whatever height it
+      // sits at (a cicada high on the trunk flies to another tree).
+      // Before this, the height cutoff below exempted exactly the
+      // target when it perched a little too high, and the 2.7m
+      // startle range let a slightly-off swing cost nothing
+      // (2026-12-23 player report).
       for (const insect of this.insects) {
         if (
           insect.state === "gone" ||
@@ -2581,11 +2588,15 @@ export class Game {
           insect.underStone
         )
           continue;
+        const to = insect.pos.clone().sub(this.playerPos);
+        to.y = 0;
+        const d = to.length();
+        const angle = d < 0.4 ? 0 : forward.angleTo(to.normalize());
+        if (d <= 3.5 && angle <= 1.0 && this.isPresent(insect.species)) {
+          this.startFlee(insect);
+          continue;
+        }
         if (this.heightAboveGround(insect) > def.maxHeight) continue;
-        const d = Math.hypot(
-          insect.pos.x - this.playerPos.x,
-          insect.pos.z - this.playerPos.z,
-        );
         const startleRange =
           (insect.species.escape
             ? Math.max(1.6, insect.species.escape.flushSlow + 0.9)
