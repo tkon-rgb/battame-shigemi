@@ -8,9 +8,9 @@
 // has its own separate save, and clearing site data deletes it.
 
 import {
-  NEW_MORPH_BONUS,
-  NEW_SPECIES_BONUS,
-  RARE_MORPH_BONUS,
+  NEW_MORPH_MULTIPLIER,
+  NEW_SPECIES_MULTIPLIER,
+  RARE_MORPH_MULTIPLIER,
   SPECIES_POINTS,
   TOOL_DEFS,
   nextTool,
@@ -51,6 +51,50 @@ interface StoredWallet {
   equippedTool: ToolId;
 }
 
+/** One insect riding in the cage, with its sale price fixed at
+ *  capture time (novelty is judged against the records then). */
+export interface CageItem {
+  captureId: number;
+  speciesId: SpeciesId;
+  sizeMm: number;
+  sex: "male" | "female";
+  morph: MorphId | null;
+  sellPoints: number;
+  isNewSpecies: boolean;
+  isNewMorph: boolean;
+  isRareMorph: boolean;
+}
+
+export const CAGE_CAPACITY = 5;
+
+/** Tettigoniidae in the cage eat smaller cage-mates over time.
+ *  No warning is shown anywhere; the player notices on opening
+ *  the cage (2026-12-22 design decision). */
+const CARNIVORE_IDS: ReadonlySet<string> = new Set([
+  "kirigirisu",
+  "himegisu",
+  "hatake",
+  "hayashi",
+  "sasakiri",
+  "yabukiri",
+  "sesuji",
+  "kusakiri",
+  "hoshi",
+  "tsuyumushi",
+  "heriguro",
+  "aomatsu",
+]);
+
+/** Cicadas are never eaten (too big / not prey in this game). */
+const CICADA_IDS: ReadonlySet<string> = new Set([
+  "aburazemi",
+  "minmin",
+  "higurashi",
+  "tsukutsuku",
+  "niinii",
+  "kumazemi",
+]);
+
 interface StoredSave {
   version: 1;
   captures: Capture[];
@@ -58,6 +102,8 @@ interface StoredSave {
   wallet: StoredWallet | null;
   dayOfYear: number | null;
   nextCaptureId: number;
+  /** Cage contents; absent in pre-v0.3.0 saves. */
+  cage: CageItem[];
 }
 
 /** The slice of the Web Storage API this module needs (testable). */
@@ -74,6 +120,7 @@ function freshSave(): StoredSave {
     wallet: null,
     dayOfYear: null,
     nextCaptureId: 1,
+    cage: [],
   };
 }
 
@@ -98,6 +145,24 @@ function isCapture(value: unknown): value is Capture {
     typeof c.habitat === "string" &&
     typeof c.gameTime === "string" &&
     typeof c.caughtAt === "string"
+  );
+}
+
+function isCageItem(value: unknown): value is CageItem {
+  if (typeof value !== "object" || value === null) return false;
+  const c = value as Record<string, unknown>;
+  return (
+    typeof c.captureId === "number" &&
+    typeof c.speciesId === "string" &&
+    typeof c.sizeMm === "number" &&
+    (c.sex === "male" || c.sex === "female") &&
+    (c.morph === null ||
+      (typeof c.morph === "string" &&
+        MORPH_IDS.includes(c.morph as MorphId))) &&
+    typeof c.sellPoints === "number" &&
+    typeof c.isNewSpecies === "boolean" &&
+    typeof c.isNewMorph === "boolean" &&
+    typeof c.isRareMorph === "boolean"
   );
 }
 
@@ -132,7 +197,10 @@ function parseSave(raw: string | null): StoredSave {
       parsed.nextCaptureId > maxId
         ? Math.trunc(parsed.nextCaptureId)
         : maxId + 1;
-    return { version: 1, captures, wallet, dayOfYear, nextCaptureId };
+    const cage = Array.isArray(parsed.cage)
+      ? parsed.cage.filter(isCageItem).slice(0, CAGE_CAPACITY)
+      : [];
+    return { version: 1, captures, wallet, dayOfYear, nextCaptureId, cage };
   } catch {
     // A damaged entry cannot be recovered; start fresh rather than
     // leaving the game unplayable. The next write replaces it.
@@ -158,14 +226,26 @@ export interface SaveStore {
     gameTime: string;
   }): {
     capture: Capture;
+    cage: CageItem[];
     points: {
-      base: number;
-      bonus: number;
-      total: number;
-      balance: number;
-      affordableTool: ToolId | null;
+      /** Fixed at capture; paid when the cage is sold at home. */
+      sellPoints: number;
+      isNewSpecies: boolean;
+      isNewMorph: boolean;
+      isRareMorph: boolean;
     };
   };
+  getCage(): { cage: CageItem[]; capacity: number };
+  releaseCageItem(args: { captureId: number }): { cage: CageItem[] };
+  sellCage(): {
+    sold: { speciesId: SpeciesId; count: number; points: number }[];
+    total: number;
+    wallet: Wallet;
+    cage: CageItem[];
+  };
+  /** One predation roll inside the cage. Returns the cage as it
+   *  now stands; the caller must not surface the loss. */
+  tickCagePredation(args?: { random?: () => number }): { cage: CageItem[] };
   listCaptures(args: { limit: number }): { captures: Capture[] };
   getWallet(): { wallet: Wallet };
   buyTool(args: { tool: "net" | "longnet" }): { wallet: Wallet };
@@ -221,8 +301,13 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
   return {
     recordCapture(args) {
       const save = load();
-      const { row: wallet } = ensureWallet(save);
-      // Novelty is judged against the records before this catch.
+      ensureWallet(save);
+      if (save.cage.length >= CAGE_CAPACITY) {
+        throw new Error("かごがいっぱいです。家に帰って売りましょう");
+      }
+      // Novelty is judged against the records before this catch,
+      // and the sale price is fixed now even though points are
+      // only paid when the cage is sold at home.
       const prior = save.captures.filter(
         (c) => c.speciesId === args.speciesId,
       );
@@ -232,12 +317,18 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       const isRareMorph =
         args.morph === "longwing" || args.morph === "melanic";
       const base = SPECIES_POINTS[args.speciesId] ?? 10;
-      const bonus =
-        (isNewSpecies
-          ? NEW_SPECIES_BONUS
+      const catchNumber = prior.length + 1;
+      const sellPoints = isNewSpecies
+        ? base * NEW_SPECIES_MULTIPLIER
+        : isRareMorph
+          ? base * RARE_MORPH_MULTIPLIER
           : isNewMorph
-            ? NEW_MORPH_BONUS
-            : 0) + (isRareMorph ? RARE_MORPH_BONUS : 0);
+            ? base * NEW_MORPH_MULTIPLIER
+            : catchNumber % 10 === 0
+              ? base
+              : base >= 18
+                ? 2
+                : 1;
       const capture: Capture = {
         id: save.nextCaptureId,
         speciesId: args.speciesId,
@@ -250,20 +341,94 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       };
       save.nextCaptureId += 1;
       save.captures.push(capture);
-      const balance = wallet.points + base + bonus;
-      wallet.points = balance;
+      save.cage.push({
+        captureId: capture.id,
+        speciesId: args.speciesId,
+        sizeMm: args.sizeMm,
+        sex: args.sex,
+        morph: args.morph,
+        sellPoints,
+        isNewSpecies,
+        isNewMorph,
+        isRareMorph,
+      });
       persist(save);
-      const next = nextTool(wallet.ownedTool);
       return {
         capture,
-        points: {
-          base,
-          bonus,
-          total: base + bonus,
-          balance,
-          affordableTool: next && balance >= next.price ? next.id : null,
-        },
+        cage: [...save.cage],
+        points: { sellPoints, isNewSpecies, isNewMorph, isRareMorph },
       };
+    },
+
+    getCage() {
+      return { cage: [...load().cage], capacity: CAGE_CAPACITY };
+    },
+
+    releaseCageItem(args) {
+      const save = load();
+      save.cage = save.cage.filter((c) => c.captureId !== args.captureId);
+      persist(save);
+      return { cage: [...save.cage] };
+    },
+
+    sellCage() {
+      const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const bySpecies = new Map<
+        SpeciesId,
+        { speciesId: SpeciesId; count: number; points: number }
+      >();
+      let total = 0;
+      for (const item of save.cage) {
+        total += item.sellPoints;
+        const row = bySpecies.get(item.speciesId) ?? {
+          speciesId: item.speciesId,
+          count: 0,
+          points: 0,
+        };
+        row.count += 1;
+        row.points += item.sellPoints;
+        bySpecies.set(item.speciesId, row);
+      }
+      save.cage = [];
+      wallet.points += total;
+      persist(save);
+      return {
+        sold: [...bySpecies.values()],
+        total,
+        wallet: walletView(wallet),
+        cage: [],
+      };
+    },
+
+    tickCagePredation(args) {
+      const save = load();
+      const random = args?.random ?? Math.random;
+      const predators = save.cage.filter((c) =>
+        CARNIVORE_IDS.has(c.speciesId),
+      );
+      if (predators.length > 0) {
+        const prey = save.cage.filter(
+          (item) =>
+            !CARNIVORE_IDS.has(item.speciesId) &&
+            !CICADA_IDS.has(item.speciesId) &&
+            predators.some((pred) => item.sizeMm < pred.sizeMm),
+        );
+        // One roll per tick (the game ticks every 10 game
+        // minutes): a smaller cage-mate is sometimes simply gone.
+        // The capture record stays; only the sale is lost.
+        if (prey.length > 0 && random() < 0.3) {
+          const victim =
+            prey[Math.floor(random() * prey.length)] ?? prey[0];
+          if (victim) {
+            save.cage = save.cage.filter(
+              (c) => c.captureId !== victim.captureId,
+            );
+            persist(save);
+          }
+        }
+      }
+      return { cage: [...save.cage] };
     },
 
     listCaptures(args) {

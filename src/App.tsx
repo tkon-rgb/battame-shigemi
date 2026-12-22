@@ -22,6 +22,7 @@ import {
   type Species,
   type SpeciesId,
 } from "./species";
+import type { CageItem } from "./save";
 import {
   TOOL_DEFS,
   TOOL_ORDER,
@@ -30,7 +31,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -79,6 +80,12 @@ export function App() {
   });
   const [catchBanner, setCatchBanner] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
+  const [cageOpen, setCageOpen] = useState(false);
+  const [homeAvailable, setHomeAvailable] = useState(false);
+  const [soldResult, setSoldResult] = useState<{
+    sold: { speciesId: SpeciesId; count: number; points: number }[];
+    total: number;
+  } | null>(null);
   const [shopError, setShopError] = useState<string | null>(null);
   const [zukanOpen, setZukanOpen] = useState(false);
   const [zukanOrder, setZukanOrder] = useState(ORDER_GROUPS[0]?.order ?? "バッタ目");
@@ -163,6 +170,37 @@ export function App() {
   useEffect(() => {
     if (wallet) gameRef.current?.setTool(wallet.equippedTool);
   }, [wallet]);
+  const cageQuery = useQuery({
+    queryKey: ["cage"],
+    queryFn: () => api.getCage({}),
+  });
+  const cage: CageItem[] = cageQuery.data?.cage ?? [];
+  const cageCapacity = cageQuery.data?.capacity ?? 5;
+  useEffect(() => {
+    gameRef.current?.setCageFull(cage.length >= cageCapacity);
+  }, [cage.length, cageCapacity]);
+  const releaseMutation = useMutation({
+    mutationFn: (captureId: number) => api.releaseCageItem({ captureId }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["cage"], {
+        cage: result.cage,
+        capacity: cageCapacity,
+      });
+    },
+  });
+  const sellMutation = useMutation({
+    mutationFn: () => api.sellCage({}),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["cage"], {
+        cage: result.cage,
+        capacity: cageCapacity,
+      });
+      queryClient.setQueryData(["wallet"], { wallet: result.wallet });
+      setSoldResult({ sold: result.sold, total: result.total });
+      gameRef.current?.audio.ensureContext();
+      gameRef.current?.audio.catchChime();
+    },
+  });
   const buyMutation = useMutation({
     mutationFn: (tool: "net" | "longnet") => api.buyTool({ tool }),
     onSuccess: (result) => {
@@ -216,6 +254,7 @@ export function App() {
       void queryClient.invalidateQueries({ queryKey: ["captures"] });
       void queryClient.invalidateQueries({ queryKey: ["progress"] });
       queryClient.setQueryData(["wallet"], { wallet: result.wallet });
+      void queryClient.invalidateQueries({ queryKey: ["cage"] });
       gameRef.current?.setTool(result.wallet.equippedTool);
       setExpandedSpecies(new Set());
       setDayOfYear(result.dayOfYear);
@@ -238,9 +277,12 @@ export function App() {
         habitat: result.habitat,
         gameTime: result.gameTime,
       }),
-    onSuccess: () => {
+    onSuccess: (result) => {
       void queryClient.invalidateQueries({ queryKey: ["captures"] });
-      void queryClient.invalidateQueries({ queryKey: ["wallet"] });
+      queryClient.setQueryData(["cage"], {
+        cage: result.cage,
+        capacity: 5,
+      });
     },
   });
   const recordMutateRef = useRef(recordMutation.mutate);
@@ -290,6 +332,15 @@ export function App() {
       },
       onShakeAvailable: (available) => setShakeAvailable(available),
       onStoneAvailable: (available) => setStoneAvailable(available),
+      onHomeAvailable: (available) => setHomeAvailable(available),
+      onCageTick: () => {
+        // Cage predation is silent by design: sync only the
+        // fullness the game needs, never the visible count. The
+        // cage list itself refreshes when the panel is opened.
+        void api.tickCagePredation({}).then((result) => {
+          gameRef.current?.setCageFull(result.cage.length >= 5);
+        });
+      },
       onDebugInfo: (info) => setDebugInfo(info),
       onLookMode: (looking) => setLookMode(looking),
       onAudioRebuilt: () => {
@@ -306,6 +357,9 @@ export function App() {
     // otherwise the title shows a bare hand while the save says
     // otherwise, and the catch reach would be the hand's.
     if (walletRef.current) game.setTool(walletRef.current.equippedTool);
+    void api.getCage({}).then((result) => {
+      game.setCageFull(result.cage.length >= result.capacity);
+    });
     return () => {
       game.dispose();
       gameRef.current = null;
@@ -543,6 +597,20 @@ export function App() {
   };
   const closeShop = () => {
     setShopOpen(false);
+    if (!catchResult) gameRef.current?.setPaused(false);
+  };
+
+  const openCage = () => {
+    // Refresh on open: this is where a cage-mate gone missing
+    // is noticed, with no announcement anywhere else.
+    void queryClient.invalidateQueries({ queryKey: ["cage"] });
+    setSoldResult(null);
+    setCageOpen(true);
+    gameRef.current?.setPaused(true);
+  };
+  const closeCage = () => {
+    setCageOpen(false);
+    setSoldResult(null);
     if (!catchResult) gameRef.current?.setPaused(false);
   };
 
@@ -993,7 +1061,7 @@ export function App() {
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-[#d8d2c0]">
                 里山を歩いて、本物の鳴き声を頼りにバッタ目とセミを探します。声の左右と大きさで方向と距離を絞り、そっと近づいて捕りましょう。近づきすぎると鳴き止みます。
-                最初は素手。捕まえた虫のポイントで網、さらに長網を買えます。
+                最初は素手。捕まえた虫は虫かご（5匹まで）に入り、家の玄関で売るとポイントになります。そのポイントで網、さらに長網を買えます。
               </p>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1015,7 +1083,8 @@ export function App() {
                 道具とポイント
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・虫を捕るとポイントが貯まります。珍しい種・新規記録・新しい型にはボーナス付き</li>
+                <li>・捕まえた虫は虫かごに入ります（5匹まで）。満杯になったら家に帰って、玄関で売りましょう</li>
+                <li>・売値は初記録の種が高く、新しい型も高めです。同じ種の2匹目以降は安くなります</li>
                 <li>・右下の「道具」から、網（{TOOL_DEFS.net.price}ポイント）→長網（{TOOL_DEFS.longnet.price}ポイント）の順に買えます</li>
                 <li>・長網は高いところに届く代わりに振りが遅く、近すぎる虫は捕れません。少し下がって振りましょう</li>
               </ul>
@@ -1038,7 +1107,7 @@ export function App() {
                 図鑑
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・捕れたら自動で図鑑に記録して放します（全{SPECIES.length}種）</li>
+                <li>・捕れたら自動で図鑑に記録され、虫かごに入ります（全{SPECIES.length}種）</li>
                 <li>・緑色型・褐色型や、まれな長翅型・黒化型がいます。図鑑の写真は左右スワイプで型を切り替えられます</li>
               </ul>
               <div className="mb-6 mt-8">
@@ -1091,7 +1160,7 @@ export function App() {
         {/* Touch controls: floating stick on the left, and in first
             person a look-drag on the rest of the screen. Both can be
             held at once (walk while looking around). */}
-        {started && !catchResult && !zukanOpen && !shopOpen && !catchBanner && (
+        {started && !catchResult && !zukanOpen && !shopOpen && !cageOpen && !catchBanner && (
           <TouchControls
             lookMode={lookMode}
             mouseLook={mouseLook}
@@ -1107,7 +1176,7 @@ export function App() {
         {/* First person shows only the center dot (where the head
             and the net are aimed). No always-on help text during
             play — controls are explained on the 遊び方 screen. */}
-        {started && lookMode && !catchResult && !zukanOpen && !shopOpen && (
+        {started && lookMode && !catchResult && !zukanOpen && !shopOpen && !cageOpen && (
           <div
             aria-hidden="true"
             className="pointer-events-none absolute left-1/2 top-1/2 z-20 h-1.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-[#f2ead8]/80 shadow-[0_0_0_1px_rgba(20,26,51,0.55)]"
@@ -1115,7 +1184,7 @@ export function App() {
         )}
 
         {/* Controls */}
-        {started && !catchResult && !zukanOpen && !shopOpen && !catchBanner && (
+        {started && !catchResult && !zukanOpen && !shopOpen && !cageOpen && !catchBanner && (
           <div className="game-controls pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-end p-4 pb-safe">
             <div className="game-controls-inner flex flex-col items-end gap-3 landscape:gap-2">
               {shakeAvailable && (
@@ -1167,6 +1236,26 @@ export function App() {
                   <span aria-hidden="true" className="mt-0.5 text-[8px] font-bold">
                     {lookMode ? "一人称" : "俯瞰"}
                   </span>
+                </button>
+              )}
+              {homeAvailable && !debugMode && cage.length > 0 && (
+                <button
+                  type="button"
+                  aria-label={`かごの中身を売る（${cage.length}匹）`}
+                  onClick={openCage}
+                  className="catch-banner-pop control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] landscape:py-2"
+                >
+                  家で売る（{cage.length}匹）
+                </button>
+              )}
+              {!debugMode && (
+                <button
+                  type="button"
+                  aria-label={`虫かごを見る（${cage.length}/${cageCapacity}匹）`}
+                  onClick={openCage}
+                  className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-3 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
+                >
+                  虫かご {cage.length}/{cageCapacity}
                 </button>
               )}
               {!debugMode && (
@@ -1263,7 +1352,7 @@ export function App() {
                   {wallet?.points ?? "…"}
                 </span>
                 <span className="ml-2 text-xs text-[#b9b4a4]">
-                  虫を捕ると貯まります。珍しい種や図鑑の新規記録は多めです
+                  かごの中身を家で売ると貯まります。初記録の種は高く売れます
                 </span>
               </p>
               {wallet?.justGranted && (
@@ -1365,6 +1454,157 @@ export function App() {
               <p className="mt-3 text-xs leading-relaxed text-[#b9b4a4]">
                 道具が増えても捕る難しさ自体は下がりません。届く場所が広がる代わりに、長網は振りが遅くなります。場面に合わせて持ち替えましょう。
               </p>
+            </div>
+          </div>
+        )}
+
+        {/* Cage: contents, release, and selling at the doorstep.
+            A cage-mate eaten by a carnivore is simply missing
+            here — nothing announces it anywhere. */}
+        {cageOpen && (
+          <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#0d1226]/60 landscape:items-center">
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="虫かご"
+              className="catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="text-lg font-bold" style={{ fontFamily: SERIF }}>
+                  虫かご
+                  <span className="ml-2 text-sm font-medium text-[#b9b4a4]">
+                    {cage.length}/{cageCapacity}匹
+                  </span>
+                </h2>
+                <button
+                  type="button"
+                  aria-label="虫かごを閉じる"
+                  onClick={closeCage}
+                  className="rounded-xl bg-[#232a4a] px-4 py-2 text-sm font-medium active:bg-[#2c3460]"
+                >
+                  閉じる
+                </button>
+              </div>
+              {soldResult ? (
+                <div className="mt-4">
+                  <p className="text-sm font-bold text-[#cfe3b4]">
+                    売りました
+                  </p>
+                  <ul className="mt-2 space-y-1.5 text-sm text-[#d8d2c0]">
+                    {soldResult.sold.map((row) => (
+                      <li
+                        key={row.speciesId}
+                        className="flex items-baseline justify-between gap-3"
+                      >
+                        <span>
+                          {SPECIES_BY_ID[row.speciesId].name}
+                          <span className="ml-1.5 text-xs text-[#b9b4a4]">
+                            ×{row.count}
+                          </span>
+                        </span>
+                        <span className="font-bold tabular-nums text-[#ffb84d]">
+                          {row.points}ポイント
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-3 flex items-baseline justify-between border-t border-[#3d4a78] pt-3 text-base font-bold">
+                    合計
+                    <span className="tabular-nums text-[#ffb84d]">
+                      +{soldResult.total}ポイント
+                    </span>
+                  </p>
+                  <p className="mt-1 text-right text-xs text-[#b9b4a4]">
+                    所持{wallet?.points ?? "…"}ポイント
+                  </p>
+                </div>
+              ) : cage.length === 0 ? (
+                <p className="mt-4 text-sm leading-relaxed text-[#d8d2c0]">
+                  かごは空っぽです。捕まえた虫はここに入ります。家の玄関で売るとポイントになります。
+                </p>
+              ) : (
+                <>
+                  <ul className="mt-4 space-y-2">
+                    {cage.map((item) => {
+                      const sp = SPECIES_BY_ID[item.speciesId];
+                      const morph = morphDef(sp, item.morph);
+                      return (
+                        <li
+                          key={item.captureId}
+                          className="flex items-center gap-3 rounded-2xl border border-[#3d4a78] bg-[#1e2747]/88 p-3"
+                        >
+                          <img
+                            src={morph?.photoUrl ?? sp.photoUrl}
+                            alt=""
+                            aria-hidden
+                            className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                            draggable={false}
+                          />
+                          <div className="min-w-0 flex-1">
+                            <p
+                              className="truncate text-sm font-bold"
+                              style={{ fontFamily: SERIF }}
+                            >
+                              {sp.name}
+                              {morph && (
+                                <span className="ml-1.5 text-xs font-medium text-[#cfe3b4]">
+                                  {morph.label}
+                                </span>
+                              )}
+                              {item.isNewSpecies && (
+                                <span className="ml-1.5 rounded-full bg-[#ffb84d] px-1.5 py-0.5 text-[10px] font-bold text-[#2a1e08]">
+                                  初記録
+                                </span>
+                              )}
+                            </p>
+                            <p className="text-xs text-[#b9b4a4]">
+                              {item.sex === "male" ? "雄" : "雌"}・
+                              {item.sizeMm.toFixed(1)}mm・売値
+                              <span className="font-bold tabular-nums text-[#ffb84d]">
+                                {item.sellPoints}ポイント
+                              </span>
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            aria-label={`${sp.name}を逃がす`}
+                            disabled={releaseMutation.isPending}
+                            onClick={() =>
+                              releaseMutation.mutate(item.captureId)
+                            }
+                            className="shrink-0 rounded-xl bg-[#232a4a] px-3 py-2 text-xs font-bold text-[#d8d2c0] active:bg-[#2c3460] disabled:opacity-60"
+                          >
+                            逃がす
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  <p className="mt-3 text-right text-sm text-[#d8d2c0]">
+                    合計売値{" "}
+                    <span className="font-bold tabular-nums text-[#ffb84d]">
+                      {cage.reduce((n, c) => n + c.sellPoints, 0)}ポイント
+                    </span>
+                  </p>
+                  {homeAvailable ? (
+                    <button
+                      type="button"
+                      aria-label="かごの中身を全部売る"
+                      disabled={sellMutation.isPending}
+                      onClick={() => sellMutation.mutate()}
+                      className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
+                    >
+                      {sellMutation.isPending
+                        ? "売っています…"
+                        : "全部売る"}
+                    </button>
+                  ) : (
+                    <p className="mt-3 rounded-xl bg-[#232a4a]/70 px-3 py-2 text-center text-sm text-[#d8d2c0]">
+                      家の玄関まで帰ると売れます
+                    </p>
+                  )}
+                </>
+              )}
             </div>
           </div>
         )}
@@ -1952,11 +2192,10 @@ function CatchCard({
   isNew: boolean;
   isNewMorph: boolean;
   points: {
-    base: number;
-    bonus: number;
-    total: number;
-    balance: number;
-    affordableTool: ToolId | null;
+    sellPoints: number;
+    isNewSpecies: boolean;
+    isNewMorph: boolean;
+    isRareMorph: boolean;
   } | null;
   saving: boolean;
   error: string | null;
@@ -2048,23 +2287,22 @@ function CatchCard({
         </dl>
         {points && (
           <p className="mt-3 rounded-xl bg-[#ffb84d]/14 px-3 py-2 text-sm text-[#f2ead8]">
-            <span className="font-bold text-[#ffb84d]">
-              +{points.total}ポイント
+            かごに入れた。
+            <span className="ml-1 font-bold text-[#ffb84d]">
+              売値{points.sellPoints}ポイント
             </span>
-            {points.bonus > 0 && (
+            {points.isNewSpecies ? (
               <span className="ml-1.5 text-xs text-[#d8d2c0]">
-                （{points.base}＋ボーナス{points.bonus}）
+                （初記録なので高く売れます）
               </span>
-            )}
-            <span className="ml-2 text-xs text-[#b9b4a4]">
-              所持{points.balance}ポイント
+            ) : points.isRareMorph || points.isNewMorph ? (
+              <span className="ml-1.5 text-xs text-[#d8d2c0]">
+                （新しい型なので高く売れます）
+              </span>
+            ) : null}
+            <span className="mt-0.5 block text-xs text-[#b9b4a4]">
+              家の玄関で売るとポイントになります
             </span>
-            {points.affordableTool && (
-              <span className="mt-0.5 block text-xs font-semibold text-[#cfe3b4]">
-                {TOOL_DEFS[points.affordableTool].name}
-                が買えるようになりました。右下の「道具」から買えます
-              </span>
-            )}
           </p>
         )}
         <p className="mt-3 text-sm leading-relaxed text-[#d8d2c0]">
@@ -2093,12 +2331,12 @@ function CatchCard({
         {error && <p className="mt-2 text-sm text-[#ff9a7a]">{error}</p>}
         <button
           type="button"
-          aria-label={error ? "図鑑に記録し直して閉じる" : "放して閉じる"}
+          aria-label={error ? "図鑑に記録し直して閉じる" : "かごに入れて閉じる"}
           disabled={saving}
           onClick={onClose}
           className="mt-4 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
         >
-          {saving ? "記録中…" : error ? "もう一度記録する" : "放して閉じる"}
+          {saving ? "記録中…" : error ? "もう一度記録する" : "かごに入れて閉じる"}
         </button>
       </div>
     </div>

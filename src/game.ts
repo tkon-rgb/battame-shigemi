@@ -55,6 +55,10 @@ export interface GameEvents {
   onShakeAvailable: (available: boolean) => void;
   /** A flip stone is close enough to slide aside. */
   onStoneAvailable: (available: boolean) => void;
+  /** The player is at the house doorstep, where the cage sells. */
+  onHomeAvailable: (available: boolean) => void;
+  /** 10 game minutes passed; roll cage predation (silently). */
+  onCageTick: () => void;
   /** Sound-position debug readout (null outside debug mode). */
   onDebugInfo: (info: string | null) => void;
   /** First-person look-around mode entered or left. */
@@ -674,6 +678,10 @@ export class Game {
   private dayOfYear = DEFAULT_DAY;
   private shakeAvailable = false;
   private stoneAvailable = false;
+  private homeAvailable = false;
+  /** Cage fullness from the save; a full cage cannot take more. */
+  private cageFull = false;
+  private cageTickAccumMin = 0;
   /** Tree currently shaking after a 木を揺らす tap. */
   private treeShake: { tree: ShakeableTree; t: number } | null = null;
   private leafPoints: THREE.Points;
@@ -1371,6 +1379,11 @@ export class Game {
     }
   }
 
+  /** Cage fullness from the save layer. */
+  setCageFull(full: boolean): void {
+    this.cageFull = full;
+  }
+
   /** Carry a different tool (from the save / shop). */
   setTool(tool: ToolId): void {
     this.tool = tool;
@@ -1622,6 +1635,13 @@ export class Game {
    * dusk and the small hours until the player puts it down.
    */
   private advanceClock(deltaMin: number): void {
+    if (this.running && !this.debug) {
+      this.cageTickAccumMin += deltaMin;
+      while (this.cageTickAccumMin >= 10) {
+        this.cageTickAccumMin -= 10;
+        this.events.onCageTick();
+      }
+    }
     const prev = this.clockMin;
     const total = prev + deltaMin;
     if (total < DAY_MIN) {
@@ -1785,6 +1805,16 @@ export class Game {
           "大きな石だ。「石をどける」を押すと、下の虫が出てくることがある",
         );
       }
+    }
+    const homeNow =
+      !this.debug &&
+      Math.hypot(
+        this.playerPos.x - DOORSTEP.x,
+        this.playerPos.z - DOORSTEP.z,
+      ) < 3.2;
+    if (homeNow !== this.homeAvailable) {
+      this.homeAvailable = homeNow;
+      this.events.onHomeAvailable(homeNow);
     }
     this.updateCamera(dt);
     this.updateHeadlamp();
@@ -2250,7 +2280,14 @@ export class Game {
     // A visible insect the long net overshot by being too close,
     // for the step-back hint when the swing catches nothing.
     let tooClose = false;
-    for (const insect of this.insects) {
+    if (this.cageFull) {
+      this.announceRepeat(
+        "cage-full",
+        "かごがいっぱいだ。家に帰って売ろう",
+        8000,
+      );
+    }
+    for (const insect of this.cageFull ? [] : this.insects) {
       // A grasshopper still hidden in the grass can't be scooped blind;
       // the swing flushes it instead (below).
       if (

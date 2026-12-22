@@ -15,6 +15,13 @@ export const api = {
   ) => store.recordCapture(args),
   listCaptures: async (args: Parameters<SaveStore["listCaptures"]>[0]) =>
     store.listCaptures(args),
+  getCage: async (_args: Record<string, never>) => store.getCage(),
+  releaseCageItem: async (
+    args: Parameters<SaveStore["releaseCageItem"]>[0],
+  ) => store.releaseCageItem(args),
+  sellCage: async (_args: Record<string, never>) => store.sellCage(),
+  tickCagePredation: async (_args: Record<string, never>) =>
+    store.tickCagePredation(),
   getWallet: async (_args: Record<string, never>) => store.getWallet(),
   buyTool: async (args: Parameters<SaveStore["buyTool"]>[0]) =>
     store.buyTool(args),

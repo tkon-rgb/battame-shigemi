@@ -15,8 +15,24 @@ function memoryStorage(): SaveStorage & { data: Map<string, string> } {
   };
 }
 
+function catchOne(
+  store: ReturnType<typeof createSaveStore>,
+  speciesId: Parameters<typeof store.recordCapture>[0]["speciesId"],
+  sizeMm = 20,
+  morph: Parameters<typeof store.recordCapture>[0]["morph"] = null,
+) {
+  return store.recordCapture({
+    speciesId,
+    sizeMm,
+    sex: "male",
+    morph,
+    habitat: "茂み",
+    gameTime: "20:00",
+  });
+}
+
 describe("static save store", () => {
-  it("starts bare-handed with the default season date", () => {
+  it("starts bare-handed with the default season date and an empty cage", () => {
     const store = createSaveStore(memoryStorage());
     expect(store.getWallet().wallet).toMatchObject({
       points: 0,
@@ -26,47 +42,118 @@ describe("static save store", () => {
     });
     expect(store.getProgress().dayOfYear).toBe(217);
     expect(store.listCaptures({ limit: 500 }).captures).toEqual([]);
+    expect(store.getCage()).toEqual({ cage: [], capacity: 5 });
   });
 
-  it("records captures with points and keeps them across store instances", () => {
+  it("fixes the sale price at capture and pays only when sold", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
-    const first = store.recordCapture({
-      speciesId: "suzumushi",
-      sizeMm: 18,
-      sex: "male",
-      morph: "longwing",
-      habitat: "茂み",
-      gameTime: "20:10",
+    const first = catchOne(store, "suzumushi", 18, "longwing");
+    // First record: base 40 x5, even though the morph is rare.
+    expect(first.points).toMatchObject({
+      sellPoints: 200,
+      isNewSpecies: true,
+      isRareMorph: true,
     });
-    // Base 40 + first-record 20 + rare-morph 20.
-    expect(first.points).toMatchObject({ base: 40, bonus: 40, total: 80 });
-    expect(first.points.affordableTool).toBe("net");
+    // No points yet: the insect is only in the cage.
+    expect(store.getWallet().wallet.points).toBe(0);
+    expect(first.cage).toHaveLength(1);
 
-    const again = store.recordCapture({
-      speciesId: "suzumushi",
-      sizeMm: 17,
-      sex: "female",
-      morph: "normal",
-      habitat: "茂み",
-      gameTime: "20:20",
+    const again = catchOne(store, "suzumushi", 17, "normal");
+    // New morph of a recorded species: base 40 x3.
+    expect(again.points).toMatchObject({
+      sellPoints: 120,
+      isNewSpecies: false,
+      isNewMorph: true,
     });
-    // Base 40 + first record of this morph 15.
-    expect(again.points).toMatchObject({ base: 40, bonus: 15, total: 55 });
-    expect(again.capture.id).toBe(first.capture.id + 1);
 
-    // A fresh store over the same storage is a page reload.
+    const repeat = catchOne(store, "suzumushi", 17, "normal");
+    // Plain repeat of a high-base species: 2 points.
+    expect(repeat.points.sellPoints).toBe(2);
+
+    // Cage and records survive a reload.
     const reloaded = createSaveStore(storage);
-    const captures = reloaded.listCaptures({ limit: 500 }).captures;
-    expect(captures.map((c) => c.id)).toEqual([
-      again.capture.id,
-      first.capture.id,
+    expect(reloaded.getCage().cage).toHaveLength(3);
+    expect(
+      reloaded.listCaptures({ limit: 500 }).captures.map((c) => c.id),
+    ).toEqual([repeat.capture.id, again.capture.id, first.capture.id]);
+
+    const sold = reloaded.sellCage();
+    expect(sold.total).toBe(322);
+    expect(sold.sold).toEqual([
+      { speciesId: "suzumushi", count: 3, points: 322 },
     ]);
-    expect(captures[1]?.morph).toBe("longwing");
-    expect(reloaded.getWallet().wallet.points).toBe(135);
+    expect(sold.wallet.points).toBe(322);
+    expect(reloaded.getCage().cage).toEqual([]);
+    // Selling an empty cage pays nothing.
+    expect(reloaded.sellCage().total).toBe(0);
   });
 
-  it("buys and equips tools with the same rules as the server version", () => {
+  it("pays the base points on every tenth capture of a species", () => {
+    const store = createSaveStore(memoryStorage());
+    let tenthSell = 0;
+    for (let i = 1; i <= 10; i++) {
+      const result = catchOne(store, "onbu", 25);
+      if (i === 1) expect(result.points.sellPoints).toBe(40); // 8 x5
+      if (i === 2) expect(result.points.sellPoints).toBe(1); // repeat, low base
+      if (i === 10) tenthSell = result.points.sellPoints;
+      // Keep the cage from filling up.
+      store.sellCage();
+    }
+    expect(tenthSell).toBe(8);
+  });
+
+  it("refuses captures when the cage is full and can release items", () => {
+    const store = createSaveStore(memoryStorage());
+    for (const id of ["emma", "kantan", "mitsukado", "kuma", "shoryo"] as const) {
+      catchOne(store, id);
+    }
+    expect(store.getCage().cage).toHaveLength(5);
+    expect(() => catchOne(store, "onbu")).toThrow("かごがいっぱいです");
+    // The refused catch left no record.
+    expect(store.listCaptures({ limit: 500 }).captures).toHaveLength(5);
+
+    const first = store.getCage().cage[0];
+    const after = store.releaseCageItem({ captureId: first!.captureId });
+    expect(after.cage).toHaveLength(4);
+    expect(() => catchOne(store, "onbu")).not.toThrow();
+  });
+
+  it("a carnivore sometimes eats a smaller cage-mate, silently", () => {
+    const store = createSaveStore(memoryStorage());
+    catchOne(store, "kirigirisu", 35);
+    catchOne(store, "onbu", 25);
+    catchOne(store, "aburazemi", 30); // cicada: never eaten
+    // Force the roll to succeed and pick the first prey.
+    const rolls = [0.1, 0];
+    const result = store.tickCagePredation({
+      random: () => rolls.shift() ?? 0,
+    });
+    expect(result.cage.map((c) => c.speciesId)).toEqual([
+      "kirigirisu",
+      "aburazemi",
+    ]);
+    // The capture record itself stays in the zukan.
+    expect(store.listCaptures({ limit: 500 }).captures).toHaveLength(3);
+
+    // A failed roll eats nothing.
+    const store2 = createSaveStore(memoryStorage());
+    catchOne(store2, "kirigirisu", 35);
+    catchOne(store2, "onbu", 25);
+    expect(
+      store2.tickCagePredation({ random: () => 0.9 }).cage,
+    ).toHaveLength(2);
+
+    // Prey bigger than the predator is safe.
+    const store3 = createSaveStore(memoryStorage());
+    catchOne(store3, "sasakiri", 20);
+    catchOne(store3, "tonosama", 45);
+    expect(
+      store3.tickCagePredation({ random: () => 0 }).cage,
+    ).toHaveLength(2);
+  });
+
+  it("buys and equips tools at the new prices", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     expect(() => store.buyTool({ tool: "net" })).toThrow(
@@ -79,26 +166,13 @@ describe("static save store", () => {
       "網はまだ持っていません",
     );
 
-    store.recordCapture({
-      speciesId: "matsumushi",
-      sizeMm: 20,
-      sex: "male",
-      morph: null,
-      habitat: "茂み",
-      gameTime: "19:40",
-    });
-    store.recordCapture({
-      speciesId: "suzumushi",
-      sizeMm: 18,
-      sex: "male",
-      morph: null,
-      habitat: "茂み",
-      gameTime: "20:00",
-    });
-    // (40+20) + (40+20) = 120 points; the net costs 80.
+    // Two first records: 40x5 + 40x5 = 400; the net costs 300.
+    catchOne(store, "matsumushi");
+    catchOne(store, "suzumushi");
+    store.sellCage();
     const bought = store.buyTool({ tool: "net" }).wallet;
     expect(bought).toMatchObject({
-      points: 40,
+      points: 100,
       ownedTool: "net",
       equippedTool: "net",
     });
@@ -106,10 +180,43 @@ describe("static save store", () => {
       "hand",
     );
     expect(createSaveStore(storage).getWallet().wallet).toMatchObject({
-      points: 40,
+      points: 100,
       ownedTool: "net",
       equippedTool: "hand",
     });
+  });
+
+  it("keeps tools and points from a pre-v0.3.0 save without a cage", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 1,
+        captures: [
+          {
+            id: 1,
+            speciesId: "emma",
+            sizeMm: 25,
+            sex: "male",
+            morph: null,
+            habitat: "草地",
+            gameTime: "20:00",
+            caughtAt: "2026-08-05T00:00:00.000Z",
+          },
+        ],
+        wallet: { points: 500, ownedTool: "longnet", equippedTool: "net" },
+        dayOfYear: 240,
+        nextCaptureId: 2,
+      }),
+    );
+    const store = createSaveStore(storage);
+    expect(store.getWallet().wallet).toMatchObject({
+      points: 500,
+      ownedTool: "longnet",
+      equippedTool: "net",
+    });
+    expect(store.getCage().cage).toEqual([]);
+    expect(store.getProgress().dayOfYear).toBe(240);
   });
 
   it("grants the net when records exist before any wallet", () => {
@@ -145,17 +252,10 @@ describe("static save store", () => {
     });
   });
 
-  it("saves the season date and resets everything", () => {
+  it("saves the season date and resets everything including the cage", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
-    store.recordCapture({
-      speciesId: "emma",
-      sizeMm: 25,
-      sex: "male",
-      morph: null,
-      habitat: "草地",
-      gameTime: "20:00",
-    });
+    catchOne(store, "emma", 25);
     store.setProgress({ dayOfYear: 255 });
     expect(createSaveStore(storage).getProgress().dayOfYear).toBe(255);
     expect(() => store.setProgress({ dayOfYear: 100 })).toThrow();
@@ -169,6 +269,7 @@ describe("static save store", () => {
     });
     expect(storage.data.has(SAVE_KEY)).toBe(false);
     expect(store.listCaptures({ limit: 500 }).captures).toEqual([]);
+    expect(store.getCage().cage).toEqual([]);
     expect(store.getWallet().wallet.ownedTool).toBe("hand");
   });
 
@@ -178,5 +279,6 @@ describe("static save store", () => {
     const store = createSaveStore(storage);
     expect(store.listCaptures({ limit: 500 }).captures).toEqual([]);
     expect(store.getWallet().wallet.points).toBe(0);
+    expect(store.getCage().cage).toEqual([]);
   });
 });

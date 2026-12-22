@@ -69,7 +69,7 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
     id: "net",
     tier: 1,
     name: "網",
-    price: 80,
+    price: 300,
     reach: 2.05,
     minReach: 0.85,
     cone: 0.8,
@@ -87,7 +87,7 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
     id: "longnet",
     tier: 2,
     name: "長網",
-    price: 450,
+    price: 2250,
     reach: 2.35,
     minReach: 1.35,
     cone: 0.8,
@@ -112,11 +112,12 @@ export function nextTool(owned: ToolId): ToolDef | null {
 }
 
 /**
- * Base points per capture, by how scarce / hard to catch the species
- * is: abundant and sluggish species pay little （オンブバッタ 8),
+ * Base points per species, by how scarce / hard to catch it is:
+ * abundant and sluggish species are worth little （オンブバッタ 8),
  * the wild-scarce スズムシ・マツムシ and the far-flushing
- * トノサマバッタ pay the most. Repeat captures of the same species
- * still pay the base; first records add the bonuses below.
+ * トノサマバッタ the most. Since v0.3.0 points are paid when the
+ * cage is sold at home, not on capture, and the multipliers below
+ * make first records the income: repeats pay almost nothing.
  */
 export const SPECIES_POINTS: Record<string, number> = {
   kirigirisu: 24,
@@ -161,9 +162,9 @@ export const SPECIES_POINTS: Record<string, number> = {
   tsuchi: 24,
 };
 
-/** Bonus for the first record of a species in the zukan. */
-export const NEW_SPECIES_BONUS = 20;
-/** Bonus for the first record of a morph (green/brown form etc.). */
-export const NEW_MORPH_BONUS = 15;
-/** Extra bonus for a rare morph （長翅型・黒化型）. */
-export const RARE_MORPH_BONUS = 20;
+/** Sale multiplier for the first record of a species. */
+export const NEW_SPECIES_MULTIPLIER = 5;
+/** Sale multiplier for a new morph of an already-recorded species. */
+export const NEW_MORPH_MULTIPLIER = 3;
+/** Sale multiplier for a rare morph （長翅型・黒化型）, new or not. */
+export const RARE_MORPH_MULTIPLIER = 5;
