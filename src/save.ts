@@ -21,13 +21,24 @@ import {
 
 export type { ItemId } from "./tools";
 import type { MorphId, SpeciesId } from "./species";
+import {
+  FRIDAY_START_MIN,
+  SEASON_START,
+  isWeekday,
+  nextAfterSleep,
+  type Weekday,
+} from "./calendar";
+
+export type { Weekday } from "./calendar";
 
 export const SAVE_KEY = "battame-shigemi:save:v1";
 
 /** Season window the game plays in: Jul 20 to Nov 10. A new save
- *  (and a reset) starts on the first morning of the season. */
-export const DEFAULT_DAY = 201; // Jul 20
-export const DEFAULT_CLOCK_MIN = 360; // 6:00
+ *  (and a reset) starts on the first Friday evening of the
+ *  season (v0.6.0 weekend calendar). */
+export const DEFAULT_DAY = SEASON_START; // Jul 20
+export const DEFAULT_CLOCK_MIN = FRIDAY_START_MIN; // 17:30
+export const DEFAULT_WEEKDAY: Weekday = 0; // Friday
 
 export interface Capture {
   id: number;
@@ -69,11 +80,21 @@ export interface Wallet {
   equippedTool: ToolId;
   /** Always-on purchases (gear, cage, guides). */
   items: OwnedItems;
+  /** Net-shop orders paid for but not yet delivered. They arrive
+   *  on the next Friday evening (v0.6.0); until then the tool or
+   *  item cannot be used. */
+  orders: PendingOrder[];
   /** True only on the read that created the wallet for a save that
    *  already had captures: the player starts with the net and a
    *  points grant instead of being sent back to bare hands. */
   justGranted: boolean;
   grantPoints: number;
+}
+
+/** One net-shop order in transit (v0.6.0). */
+export interface PendingOrder {
+  kind: "tool" | "item";
+  id: "net" | "longnet" | ItemId;
 }
 
 interface StoredWallet {
@@ -82,6 +103,8 @@ interface StoredWallet {
   ownedTools: OwnedTools;
   equippedTool: ToolId;
   items: OwnedItems;
+  /** Absent in pre-v0.6.0 saves. */
+  orders: PendingOrder[];
 }
 
 /** One insect riding in the cage, with its record points fixed at
@@ -153,6 +176,9 @@ interface StoredSave {
   dayOfYear: number | null;
   /** Time of day in minutes; absent in pre-v0.3.3 saves. */
   clockMin: number | null;
+  /** Weekend-calendar weekday (0=Fri..6=Thu). Absent in
+   *  pre-v0.6.0 saves: those continue as a Friday evening. */
+  weekday: Weekday | null;
   /** Debug mode is a runtime-only session (v0.5.1): it is never
    *  written to storage, and this flag only lives in the in-memory
    *  overlay while a debug session runs. Stored saves always read
@@ -188,6 +214,7 @@ function freshSave(): StoredSave {
     wallet: null,
     dayOfYear: null,
     clockMin: null,
+    weekday: null,
     debugMode: false,
     nextCaptureId: 1,
     cage: [],
@@ -301,6 +328,16 @@ function parseSave(raw: string | null): StoredSave {
       const rawItems = (raw.items ?? {}) as Partial<OwnedItems>;
       const items = emptyOwnedItems();
       for (const id of ITEM_ORDER) items[id] = rawItems[id] === true;
+      const orders: PendingOrder[] = Array.isArray(raw.orders)
+        ? raw.orders.filter(
+            (o): o is PendingOrder =>
+              typeof o === "object" &&
+              o !== null &&
+              ((o.kind === "tool" && (o.id === "net" || o.id === "longnet")) ||
+                (o.kind === "item" &&
+                  ITEM_ORDER.includes(o.id as ItemId))),
+          )
+        : [];
       const ownedTool: ToolId = ownedTools.longnet
         ? "longnet"
         : ownedTools.net
@@ -316,6 +353,7 @@ function parseSave(raw: string | null): StoredSave {
         ownedTools,
         equippedTool,
         items,
+        orders,
       };
     })();
     const dayOfYear =
@@ -330,6 +368,7 @@ function parseSave(raw: string | null): StoredSave {
       parsed.clockMin < 1440
         ? Math.floor(parsed.clockMin)
         : null;
+    const weekday = isWeekday(parsed.weekday) ? parsed.weekday : null;
     // Debug mode is never restored from storage (v0.5.1): a reload
     // always lands in normal mode with the pre-debug save intact.
     const debugMode = false;
@@ -417,6 +456,7 @@ function parseSave(raw: string | null): StoredSave {
       wallet,
       dayOfYear,
       clockMin,
+      weekday,
       debugMode,
       nextCaptureId,
       cage,
@@ -440,6 +480,7 @@ function walletView(
     ...row,
     ownedTools: { ...row.ownedTools },
     items: { ...row.items },
+    orders: row.orders.map((o) => ({ ...o })),
     justGranted,
     grantPoints,
   };
@@ -527,10 +568,30 @@ export interface SaveStore {
    *  catches (released, eaten, still in the cage) are not listed. */
   listCaptures(args: { limit: number }): { captures: Capture[] };
   getWallet(): { wallet: Wallet };
-  buyTool(args: { tool: "net" | "longnet" }): { wallet: Wallet };
   equipTool(args: { tool: ToolId }): { wallet: Wallet };
-  /** Buy an always-on item (gear / cage / guide). */
-  buyItem(args: { item: ItemId }): { wallet: Wallet };
+  /** Net shop (v0.6.0): pay now, delivered next Friday evening.
+   *  The tool/item is unusable until then. Prerequisites may be
+   *  owned or already on order (they arrive together). */
+  orderTool(args: { tool: "net" | "longnet" }): { wallet: Wallet };
+  orderItem(args: { item: ItemId }): { wallet: Wallet };
+  /** Grant every pending order (Friday delivery). */
+  deliverOrders(): { wallet: Wallet; delivered: string[] };
+  /** Sleep in the bed: validates the hour, advances the weekend
+   *  calendar, delivers orders on a Friday wake-up, and saves
+   *  the new progress. Throws 「まだ眠くない」 before 22:00 /
+   *  after 6:00. */
+  sleep(args: {
+    dayOfYear: number;
+    weekday: Weekday;
+    clockMin: number;
+  }): {
+    dayOfYear: number;
+    weekday: Weekday;
+    clockMin: number;
+    fridayDelivery: boolean;
+    delivered: string[];
+    wallet: Wallet;
+  };
   /** Debug mode only: toggle any ownership without paying.
    *  Session-only: discarded when debug mode ends (v0.5.1). */
   debugSetOwnership(args: {
@@ -540,15 +601,27 @@ export interface SaveStore {
   }): { wallet: Wallet };
   /** Debug mode only: grant points (default +10000). */
   debugAddPoints(args?: { amount?: number }): { wallet: Wallet };
-  getProgress(): { dayOfYear: number; clockMin: number; debugMode: boolean };
+  getProgress(): {
+    dayOfYear: number;
+    clockMin: number;
+    weekday: Weekday;
+    debugMode: boolean;
+  };
   setProgress(args: {
     dayOfYear?: number;
     clockMin?: number;
+    weekday?: Weekday;
     debugMode?: boolean;
-  }): { dayOfYear: number; clockMin: number; debugMode: boolean };
+  }): {
+    dayOfYear: number;
+    clockMin: number;
+    weekday: Weekday;
+    debugMode: boolean;
+  };
   resetSave(): {
     dayOfYear: number;
     clockMin: number;
+    weekday: Weekday;
     debugMode: boolean;
     wallet: Wallet;
   };
@@ -635,8 +708,60 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       ownedTools: { net: hasRecords, longnet: false },
       equippedTool: hasRecords ? "net" : "hand",
       items: emptyOwnedItems(),
+      orders: [],
     };
     return { row: save.wallet, justGranted: hasRecords, grantPoints };
+  }
+
+  /** Grant every pending order to the wallet; returns the
+   *  delivered names for the 「届いた」 notice. A delivered catch
+   *  tool is equipped (the long net wins when both arrive). */
+  function grantOrders(wallet: StoredWallet): string[] {
+    const delivered: string[] = [];
+    for (const order of wallet.orders) {
+      if (order.kind === "tool") {
+        const tool = order.id as "net" | "longnet";
+        if (!wallet.ownedTools[tool]) {
+          wallet.ownedTools[tool] = true;
+          wallet.equippedTool = tool;
+          delivered.push(TOOL_DEFS[tool].name);
+        }
+      } else {
+        const item = order.id as ItemId;
+        if (!wallet.items[item]) {
+          wallet.items[item] = true;
+          delivered.push(ITEM_DEFS[item].name);
+        }
+      }
+    }
+    wallet.orders = [];
+    syncOwnedTool(wallet);
+    return delivered;
+  }
+
+  function progressView(save: StoredSave): {
+    dayOfYear: number;
+    clockMin: number;
+    weekday: Weekday;
+    debugMode: boolean;
+  } {
+    // Pre-v0.6.0 saves have no weekday: they continue on their
+    // saved date as a Friday evening (the weekend calendar did
+    // not exist when they were written).
+    if (save.weekday == null) {
+      return {
+        dayOfYear: save.dayOfYear ?? DEFAULT_DAY,
+        clockMin: DEFAULT_CLOCK_MIN,
+        weekday: DEFAULT_WEEKDAY,
+        debugMode: save.debugMode,
+      };
+    }
+    return {
+      dayOfYear: save.dayOfYear ?? DEFAULT_DAY,
+      clockMin: save.clockMin ?? DEFAULT_CLOCK_MIN,
+      weekday: save.weekday,
+      debugMode: save.debugMode,
+    };
   }
 
   return {
@@ -910,29 +1035,6 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       return { wallet: walletView(row, justGranted, grantPoints) };
     },
 
-    buyTool(args) {
-      const save = load();
-      const { row: wallet } = ensureWallet(save);
-      const def = TOOL_DEFS[args.tool];
-      if (wallet.ownedTools[args.tool]) {
-        throw new Error(`${def.name}は所持している`);
-      }
-      if (args.tool === "longnet" && !wallet.ownedTools.net) {
-        throw new Error("先に網");
-      }
-      if (wallet.points < def.price) {
-        throw new Error(
-          `ポイント不足（${def.name}は${def.price}、所持${wallet.points}）`,
-        );
-      }
-      wallet.points -= def.price;
-      wallet.ownedTools[args.tool] = true;
-      wallet.equippedTool = def.id;
-      syncOwnedTool(wallet);
-      persist(save);
-      return { wallet: walletView(wallet) };
-    },
-
     equipTool(args) {
       const save = load();
       const { row: wallet } = ensureWallet(save);
@@ -944,15 +1046,23 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       return { wallet: walletView(wallet) };
     },
 
-    buyItem(args) {
+    orderTool(args) {
       const save = load();
       const { row: wallet } = ensureWallet(save);
-      const def = ITEM_DEFS[args.item];
-      if (wallet.items[args.item]) {
+      const def = TOOL_DEFS[args.tool];
+      if (wallet.ownedTools[args.tool]) {
         throw new Error(`${def.name}は所持している`);
       }
-      if (def.requires && !wallet.items[def.requires]) {
-        throw new Error(`先に${ITEM_DEFS[def.requires].name}`);
+      if (
+        wallet.orders.some((o) => o.kind === "tool" && o.id === args.tool)
+      ) {
+        throw new Error(`${def.name}は配達待ち`);
+      }
+      const netReady =
+        wallet.ownedTools.net ||
+        wallet.orders.some((o) => o.kind === "tool" && o.id === "net");
+      if (args.tool === "longnet" && !netReady) {
+        throw new Error("先に網");
       }
       if (wallet.points < def.price) {
         throw new Error(
@@ -960,9 +1070,65 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         );
       }
       wallet.points -= def.price;
-      wallet.items[args.item] = true;
+      wallet.orders.push({ kind: "tool", id: args.tool });
       persist(save);
       return { wallet: walletView(wallet) };
+    },
+
+    orderItem(args) {
+      const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const def = ITEM_DEFS[args.item];
+      if (wallet.items[args.item]) {
+        throw new Error(`${def.name}は所持している`);
+      }
+      if (
+        wallet.orders.some((o) => o.kind === "item" && o.id === args.item)
+      ) {
+        throw new Error(`${def.name}は配達待ち`);
+      }
+      if (def.requires) {
+        const ready =
+          wallet.items[def.requires] ||
+          wallet.orders.some(
+            (o) => o.kind === "item" && o.id === def.requires,
+          );
+        if (!ready) {
+          throw new Error(`先に${ITEM_DEFS[def.requires].name}`);
+        }
+      }
+      if (wallet.points < def.price) {
+        throw new Error(
+          `ポイント不足（${def.name}は${def.price}、所持${wallet.points}）`,
+        );
+      }
+      wallet.points -= def.price;
+      wallet.orders.push({ kind: "item", id: args.item });
+      persist(save);
+      return { wallet: walletView(wallet) };
+    },
+
+    deliverOrders() {
+      const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const delivered = grantOrders(wallet);
+      persist(save);
+      return { wallet: walletView(wallet), delivered };
+    },
+
+    sleep(args) {
+      const next = nextAfterSleep(args);
+      if (!next) {
+        throw new Error("まだ眠くない");
+      }
+      const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const delivered = next.fridayDelivery ? grantOrders(wallet) : [];
+      save.dayOfYear = next.dayOfYear;
+      save.weekday = next.weekday;
+      save.clockMin = next.clockMin;
+      persist(save);
+      return { ...next, delivered, wallet: walletView(wallet) };
     },
 
     debugSetOwnership(args) {
@@ -973,10 +1139,16 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       const { row: wallet } = ensureWallet(save);
       if (args.tool) {
         wallet.ownedTools[args.tool] = args.owned;
+        wallet.orders = wallet.orders.filter(
+          (o) => !(o.kind === "tool" && o.id === args.tool),
+        );
         syncOwnedTool(wallet);
       }
       if (args.item) {
         wallet.items[args.item] = args.owned;
+        wallet.orders = wallet.orders.filter(
+          (o) => !(o.kind === "item" && o.id === args.item),
+        );
       }
       persist(save);
       return { wallet: walletView(wallet) };
@@ -998,16 +1170,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     },
 
     getProgress() {
-      const save = load();
-      return {
-        dayOfYear: save.dayOfYear ?? DEFAULT_DAY,
-        // Pre-v0.3.3 saves have a date but no saved time; they used
-        // to start at the picked time (17:30 by default), so keep
-        // that rather than dropping them into the morning.
-        clockMin:
-          save.clockMin ?? (save.dayOfYear == null ? DEFAULT_CLOCK_MIN : 1050),
-        debugMode: save.debugMode,
-      };
+      return progressView(load());
     },
 
     setProgress(args) {
@@ -1027,6 +1190,9 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       ) {
         throw new Error("時刻が範囲外です");
       }
+      if (args.weekday != null && !isWeekday(args.weekday)) {
+        throw new Error("曜日が範囲外です");
+      }
       // Toggling debug mode starts/ends the session overlay. The
       // toggle itself is never saved: a reload is normal mode.
       if (args.debugMode === true) startDebug();
@@ -1034,13 +1200,9 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       const save = load();
       if (args.dayOfYear != null) save.dayOfYear = args.dayOfYear;
       if (args.clockMin != null) save.clockMin = Math.floor(args.clockMin);
+      if (args.weekday != null) save.weekday = args.weekday;
       persist(save);
-      return {
-        dayOfYear: save.dayOfYear ?? DEFAULT_DAY,
-        clockMin:
-          save.clockMin ?? (save.dayOfYear == null ? DEFAULT_CLOCK_MIN : 1050),
-        debugMode: save.debugMode,
-      };
+      return progressView(save);
     },
 
     resetSave() {
@@ -1054,6 +1216,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       return {
         dayOfYear: DEFAULT_DAY,
         clockMin: DEFAULT_CLOCK_MIN,
+        weekday: DEFAULT_WEEKDAY,
         debugMode: debugActive,
         wallet: {
           points: 0,
@@ -1061,6 +1224,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
           ownedTools: { net: false, longnet: false },
           equippedTool: "hand",
           items: emptyOwnedItems(),
+          orders: [],
           justGranted: false,
           grantPoints: 0,
         },

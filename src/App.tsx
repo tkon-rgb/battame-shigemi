@@ -11,7 +11,9 @@ import {
   seasonWord,
   type CatchResult,
   type ContextAction,
+  type Weekday,
 } from "./game";
+import { WEEKDAY_LABELS } from "./calendar";
 import {
   ORDER_GROUPS,
   SPECIES,
@@ -34,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.5.3";
+const APP_VERSION = "0.6.0";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -69,14 +71,21 @@ export function App() {
   // Debug mode (title long-press, never saved): 出かける opens the
   // month/time picker as before, and nothing done in debug mode is
   // written to the save — ending it (or reloading) returns to the
-  // pre-debug state. Normal mode continues from the saved date
-  // and time; a new save starts Jul 20, 6:00.
+  // pre-debug state. Normal mode is the weekend calendar: it
+  // continues from the saved date, weekday and time; a new save
+  // starts Jul 20 (Friday) 17:30 at the doorstep.
   const [pickerDebug, setPickerDebug] = useState(false);
   // Short notice after the title long-press toggles debug mode.
   const [debugNotice, setDebugNotice] = useState<string | null>(null);
   const debugNoticeTimer = useRef<number | undefined>(undefined);
   const titlePressTimer = useRef<number | undefined>(undefined);
-  const [savedClockMin, setSavedClockMin] = useState(360);
+  const [savedClockMin, setSavedClockMin] = useState(1050);
+  const [weekday, setWeekday] = useState<Weekday>(0);
+  const weekdayRef = useRef<Weekday>(0);
+  const [indoor, setIndoor] = useState(false);
+  // Net-shop screen (PC indoors), separate from the field 道具
+  // screen which only shows what is owned.
+  const [orderOpen, setOrderOpen] = useState(false);
   const startedRef = useRef(false);
   const dayOfYearRef = useRef(DEFAULT_DAY);
   const lastSavedClockRef = useRef<number | null>(null);
@@ -109,7 +118,8 @@ export function App() {
   const [catchActionError, setCatchActionError] = useState<string | null>(
     null,
   );
-  const [homeAvailable, setHomeAvailable] = useState(false);
+  // At the bookshelf indoors: the only place recording works.
+  const [recordAvailable, setRecordAvailable] = useState(false);
   const [recordedResult, setRecordedResult] = useState<{
     recorded: { speciesId: SpeciesId; count: number; points: number }[];
     total: number;
@@ -181,6 +191,7 @@ export function App() {
     mutationFn: (args: {
       dayOfYear?: number;
       clockMin?: number;
+      weekday?: Weekday;
       debugMode?: boolean;
     }) => api.setProgress(args),
   });
@@ -256,8 +267,8 @@ export function App() {
       gameRef.current?.audio.catchChime();
     },
   });
-  const buyMutation = useMutation({
-    mutationFn: (tool: "net" | "longnet") => api.buyTool({ tool }),
+  const orderToolMutation = useMutation({
+    mutationFn: (tool: "net" | "longnet") => api.orderTool({ tool }),
     onSuccess: (result) => {
       queryClient.setQueryData(["wallet"], result);
       setShopError(null);
@@ -287,8 +298,8 @@ export function App() {
     },
   });
 
-  const buyItemMutation = useMutation({
-    mutationFn: (item: ItemId) => api.buyItem({ item }),
+  const orderItemMutation = useMutation({
+    mutationFn: (item: ItemId) => api.orderItem({ item }),
     onSuccess: (result) => {
       queryClient.setQueryData(["wallet"], result);
       void queryClient.invalidateQueries({ queryKey: ["cage"] });
@@ -328,9 +339,34 @@ export function App() {
     },
   });
 
+  // Sleep in the bed: the save layer advances the weekend
+  // calendar and delivers orders on a Friday wake-up.
+  const sleepMutation = useMutation({
+    mutationFn: (args: {
+      dayOfYear: number;
+      weekday: Weekday;
+      clockMin: number;
+    }) => api.sleep(args),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["wallet"], { wallet: result.wallet });
+      void queryClient.invalidateQueries({ queryKey: ["cage"] });
+      setWeekday(result.weekday);
+      weekdayRef.current = result.weekday;
+      setDayOfYear(result.dayOfYear);
+      dayOfYearRef.current = result.dayOfYear;
+      setSavedClockMin(result.clockMin);
+      lastSavedClockRef.current = result.clockMin;
+      gameRef.current?.applySleep(result);
+    },
+    onError: (error) => {
+      setMessage(error instanceof Error ? error.message : "まだ眠くない");
+    },
+  });
+
   // Restore the saved season date and time once loaded.
   const savedDay = progressQuery.data?.dayOfYear;
   const savedProgressClock = progressQuery.data?.clockMin;
+  const savedWeekday = progressQuery.data?.weekday;
   const savedPickerDebug = progressQuery.data?.debugMode; // always false on load
   useEffect(() => {
     if (savedProgressClock != null) {
@@ -339,8 +375,13 @@ export function App() {
         gameRef.current?.setPreviewTime(savedProgressClock);
       }
     }
+    if (savedWeekday != null) {
+      setWeekday(savedWeekday);
+      weekdayRef.current = savedWeekday;
+      gameRef.current?.setWeekday(savedWeekday);
+    }
     if (savedPickerDebug != null) setPickerDebug(savedPickerDebug);
-  }, [savedProgressClock, savedPickerDebug]);
+  }, [savedProgressClock, savedWeekday, savedPickerDebug]);
   const outingOpenRef = useRef(false);
   outingOpenRef.current = outingOpen;
   useEffect(() => {
@@ -367,6 +408,9 @@ export function App() {
       setDayOfYear(result.dayOfYear);
       dayOfYearRef.current = result.dayOfYear;
       setSavedClockMin(result.clockMin);
+      setWeekday(result.weekday);
+      weekdayRef.current = result.weekday;
+      gameRef.current?.setWeekday(result.weekday);
       setPickerDebug(result.debugMode);
       lastSavedClockRef.current = result.clockMin;
       gameRef.current?.setDate(result.dayOfYear);
@@ -404,9 +448,11 @@ export function App() {
     const canvas = canvasRef.current;
     if (!canvas) return;
     const game = new Game(canvas, {
-      onClock: (label, ph, minutes) => {
+      onClock: (label, ph, minutes, wd) => {
         setClock(label);
         setPhase(ph);
+        setWeekday(wd);
+        weekdayRef.current = wd;
         // Normal mode continues from the saved time, so keep it
         // saved as the clock runs (every 5 game minutes is plenty;
         // the date itself is saved at midnight via onDate).
@@ -417,6 +463,7 @@ export function App() {
             progressMutateRef.current({
               dayOfYear: dayOfYearRef.current,
               clockMin: minutes,
+              weekday: weekdayRef.current,
             });
           }
         }
@@ -452,15 +499,31 @@ export function App() {
         window.clearTimeout(messageTimer.current);
         messageTimer.current = window.setTimeout(() => setMessage(null), 6400);
       },
-      onDate: (day, _label, save) => {
+      onDate: (day, _label, save, wd) => {
         setDayOfYear(day);
         dayOfYearRef.current = day;
-        if (save) progressMutateRef.current({ dayOfYear: day });
+        setWeekday(wd);
+        weekdayRef.current = wd;
+        if (save)
+          progressMutateRef.current({ dayOfYear: day, weekday: wd });
       },
-      onContextAction: (action, alt, atHome) => {
+      onSeasonWrap: () => {
+        // All-nighter past Nov 10: orders arrive with the new
+        // summer's first Friday, as on a sleep delivery.
+        void api.deliverOrders({}).then((result) => {
+          queryClient.setQueryData(["wallet"], { wallet: result.wallet });
+          void queryClient.invalidateQueries({ queryKey: ["cage"] });
+          if (result.delivered.length > 0) {
+            game.showDeliveryBox();
+            setMessage(`届いた：${result.delivered.join("、")}`);
+          }
+        });
+      },
+      onContextAction: (action, alt, isIndoor) => {
         setContextAction(action);
         setContextAlt(alt);
-        setHomeAvailable(atHome);
+        setIndoor(isIndoor);
+        setRecordAvailable(action === "zukan" || alt === "zukan");
       },
       onCageTick: () => {
         // Cage predation gives no advance warning and no badge:
@@ -551,13 +614,7 @@ export function App() {
       if (key === "e") {
         // The contextual action, for when the mouse is captured
         // (pointer lock) and the on-screen button can't be clicked.
-        const field =
-          contextRef.current === "home"
-            ? contextAltRef.current
-            : contextRef.current;
-        if (field === "shake") gameRef.current?.shakeBranch();
-        else if (field === "stone") gameRef.current?.flipStone();
-        else if (field === "log") gameRef.current?.flipLog();
+        runContextRef.current(contextRef.current);
         return;
       }
       if (key === "shift") {
@@ -593,7 +650,7 @@ export function App() {
     if (option) gameRef.current?.setPreviewTime(option.minutes);
   };
 
-  const startGame = async (minutes: number) => {
+  const startGame = async (minutes: number, wd: Weekday = weekdayRef.current) => {
     setStarted(true);
     startedRef.current = true;
     lastSavedClockRef.current = minutes;
@@ -605,7 +662,7 @@ export function App() {
         headlamp: walletRef.current.items.headlamp,
       });
     }
-    await gameRef.current?.start(minutes);
+    await gameRef.current?.start(minutes, wd);
     // The outing starts overhead; 視点切替 drops to eye level
     // (first person) whenever the player wants it.
   };
@@ -647,15 +704,16 @@ export function App() {
     progressMutation.mutate({
       dayOfYear: outingDay,
       clockMin: option.minutes,
+      weekday: 0,
     });
-    void startGame(option.minutes);
+    void startGame(option.minutes, 0);
   };
 
   /** 出かける: debug mode picks month/time; normal mode just
    *  continues from the saved date and time. */
   const goOuting = () => {
     if (pickerDebug) openOuting();
-    else void startGame(savedClockMin);
+    else void startGame(savedClockMin, weekdayRef.current);
   };
 
   const togglePickerDebug = () => {
@@ -674,6 +732,9 @@ export function App() {
           setDayOfYear(result.dayOfYear);
           dayOfYearRef.current = result.dayOfYear;
           setSavedClockMin(result.clockMin);
+          setWeekday(result.weekday);
+          weekdayRef.current = result.weekday;
+          gameRef.current?.setWeekday(result.weekday);
           lastSavedClockRef.current = result.clockMin;
           gameRef.current?.setDate(result.dayOfYear);
           gameRef.current?.setPreviewTime(result.clockMin);
@@ -787,13 +848,39 @@ export function App() {
 
   const openShop = () => {
     setShopError(null);
+    setOrderOpen(false);
+    setShopOpen(true);
+    gameRef.current?.setPaused(true);
+  };
+  const openOrder = () => {
+    setShopError(null);
+    setOrderOpen(true);
     setShopOpen(true);
     gameRef.current?.setPaused(true);
   };
   const closeShop = () => {
     setShopOpen(false);
+    setOrderOpen(false);
     if (!catchResult) gameRef.current?.setPaused(false);
   };
+
+  /** Run the contextual action (button or E key). */
+  const runContext = (action: ContextAction | null) => {
+    const game = gameRef.current;
+    if (!game || !action) return;
+    if (action === "shake") game.shakeBranch();
+    else if (action === "stone") game.flipStone();
+    else if (action === "log") game.flipLog();
+    else if (action === "enter") game.enterHouse();
+    else if (action === "leave") game.leaveHouse();
+    else if (action === "pc") openOrder();
+    else if (action === "zukan") openCage();
+    else if (action === "bed") {
+      if (game.trySleep()) sleepMutation.mutate(game.calendarState);
+    }
+  };
+  const runContextRef = useRef(runContext);
+  runContextRef.current = runContext;
 
   const openCage = () => {
     // Refresh on open, and collect any eaten cage-mates to report
@@ -922,12 +1009,7 @@ export function App() {
   });
   const activeOrder =
     orderStats.find((g) => g.order === zukanOrder) ?? orderStats[0];
-  // Recording needs something in the cage; with an empty cage the
-  // runner-up (tree/stone) takes the contextual slot instead.
-  const shownContext: ContextAction | null =
-    contextAction === "home" && cage.length === 0
-      ? contextAlt
-      : contextAction;
+  const shownContext: ContextAction | null = contextAction;
   const controlsVisible =
     started && !catchResult && !zukanOpen && !shopOpen && !cageOpen && !catchBanner;
 
@@ -954,7 +1036,7 @@ export function App() {
           <div className="hidden w-28 shrink-0 sm:block" aria-hidden="true" />
           <div className="flex max-w-[calc(100vw-9.5rem)] flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-2xl bg-[#141a33]/70 px-3 py-1.5 backdrop-blur-sm sm:max-w-none">
             <span className="whitespace-nowrap text-xs text-[#b9b4a4]">
-              {dateLabel(dayOfYear)}
+              {dateLabel(dayOfYear)}（{WEEKDAY_LABELS[weekday]}）
               <span className="hidden min-[430px]:inline">
                 ・{seasonWord(dayOfYear)}
               </span>
@@ -968,7 +1050,7 @@ export function App() {
                 {wallet.points}ポイント
               </span>
             )}
-            {!debugMode && !catchResult && !zukanOpen && !shopOpen && (
+            {pickerDebug && !debugMode && !catchResult && !zukanOpen && !shopOpen && (
               <button
                 type="button"
                 aria-label="ゲーム内時間を30分進める"
@@ -978,7 +1060,7 @@ export function App() {
                 30分進める
               </button>
             )}
-            {!debugMode && (
+            {pickerDebug && !debugMode && (
               <button
                 type="button"
                 aria-label="翌週へ進める"
@@ -1314,7 +1396,7 @@ export function App() {
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-[#d8d2c0]">
                 鳴き声を頼りに虫を探して捕る。最初は素手。
-                捕まえた虫はかごへ。家の玄関で記録すると図鑑に載ってポイントになり、道具が買える。
+                平日は仕事で、金曜夕方から日曜夜だけ採集できる。捕まえた虫はかごへ。家の中の図鑑で記録すると図鑑に載ってポイントになる。
               </p>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1339,9 +1421,10 @@ export function App() {
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
                 <li>・捕まえたら「カゴに入れる」か「逃がす」。満杯なら中の虫と入れ替え</li>
-                <li>・カゴの中は時々見る。家の玄関で記録するとポイントになる</li>
+                <li>・カゴの中は時々見る。家の中の図鑑の前で記録するとポイントになる</li>
                 <li>・初記録の種と新しい型はポイントが高い。ボーナスは記録して初めて消費される</li>
-                <li>・「道具」で網・手袋・長靴・ヘッドライト・カゴ・ガイドなどが買える</li>
+                <li>・道具は家の中のパソコンで注文。届くのは来週の金曜の夕方（玄関に段ボール）</li>
+                <li>・フィールドの「道具」は持っているものだけ。持ち替え用</li>
                 <li>・長網は高く届くが振りが遅く、近すぎる虫は捕れない</li>
               </ul>
               <h3
@@ -1354,7 +1437,8 @@ export function App() {
                 <li>・移動は画面左側のスティック。🎥で俯瞰／一人称を切替</li>
                 <li>・一人称は右側ドラッグで見回す</li>
                 <li>・PCはWASD移動、スペースで捕る、Shiftでそっと歩く、Eで木／石、L・Fで視点切替</li>
-                <li>・時間は進み続け、0時で翌日。日付と時刻は保存され、続きから始まる（7月20日朝〜11月10日、次は新しい夏）</li>
+                <li>・家の中のベッドで22時以降だけ寝れる。朝6時に起きて、日曜夜に寝ると次の金曜夕方へ（季節も進む）</li>
+                <li>・時間は進み続け、日付・曜日・時刻は保存され、続きから始まる（7月20日金曜〜11月10日、次は新しい夏）</li>
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1461,28 +1545,6 @@ export function App() {
                   className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-2.5 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
                 >
                   道具
-                  {wallet &&
-                    (() => {
-                      const affordable =
-                        (["net", "longnet"] as const).some(
-                          (t) =>
-                            !wallet.ownedTools[t] &&
-                            (t === "net" || wallet.ownedTools.net) &&
-                            wallet.points >= TOOL_DEFS[t].price,
-                        ) ||
-                        ITEM_ORDER.some(
-                          (id) =>
-                            !wallet.items[id] &&
-                            (!ITEM_DEFS[id].requires ||
-                              wallet.items[ITEM_DEFS[id].requires as ItemId]) &&
-                            wallet.points >= ITEM_DEFS[id].price,
-                        );
-                      return affordable ? (
-                        <span className="ml-1.5 rounded-full bg-[#ffb84d] px-1.5 py-0.5 text-[10px] font-bold text-[#2a1e08]">
-                          買える道具あり
-                        </span>
-                      ) : null;
-                    })()}
                 </button>
                 <button
                   type="button"
@@ -1557,16 +1619,40 @@ export function App() {
                     倒木をめくる
                   </button>
                 )}
-                {shownContext === "home" && !debugMode && cage.length > 0 && (
-                  <button
-                    type="button"
-                    aria-label={`かごの中身を家で記録する（${cage.length}匹）`}
-                    onClick={openCage}
-                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
-                  >
-                    家で記録する（{cage.length}匹）
-                  </button>
-                )}
+                {shownContext != null &&
+                  shownContext !== "shake" &&
+                  shownContext !== "stone" &&
+                  shownContext !== "log" &&
+                  !debugMode && (
+                    <button
+                      type="button"
+                      aria-label={
+                        shownContext === "enter"
+                          ? "家に入る"
+                          : shownContext === "leave"
+                            ? "外に出る"
+                            : shownContext === "bed"
+                              ? "ベッドで寝る"
+                              : shownContext === "pc"
+                                ? "パソコンで注文する"
+                                : "図鑑で記録する"
+                      }
+                      disabled={sleepMutation.isPending}
+                      onClick={() => runContext(shownContext)}
+                      className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] disabled:opacity-60 landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
+                    >
+                      {shownContext === "enter"
+                        ? "家に入る"
+                        : shownContext === "leave"
+                          ? "外に出る"
+                          : shownContext === "bed"
+                            ? "寝る"
+                            : shownContext === "pc"
+                              ? "注文する"
+                              : `記録する${cage.length > 0 ? `（${cage.length}匹）` : ""}`}
+                    </button>
+                  )}
+                {!indoor && (
                 <button
                   type="button"
                   aria-label="そっと歩く"
@@ -1580,7 +1666,8 @@ export function App() {
                 >
                   そっと{sneaking ? "歩行中" : "歩く"}
                 </button>
-                {!debugMode ? (
+                )}
+                {!debugMode && !indoor ? (
                   <button
                     type="button"
                     aria-label={TOOL_DEFS[equippedTool].actionLabel}
@@ -1615,25 +1702,25 @@ export function App() {
           </div>
         )}
 
-        {/* Tool shop: catch tools (swappable) plus always-on gear,
-            cage space and field guides. In debug mode every
-            ownership can be toggled for free and points granted;
-            changes persist into normal mode. */}
+        {/* 道具 (field) shows only what is owned, for swapping.
+            注文 (PC indoors) is the net shop: pay now, delivered
+            next Friday evening. In debug mode the field screen
+            shows everything with free ownership toggles. */}
         {shopOpen && (
           <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#0d1226]/60 landscape:items-center">
             <div
               role="dialog"
               aria-modal="true"
-              aria-label="道具画面"
+              aria-label={orderOpen ? "注文画面" : "道具画面"}
               className="catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6"
             >
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-lg font-bold" style={{ fontFamily: SERIF }}>
-                  道具
+                  {orderOpen ? "注文" : "道具"}
                 </h2>
                 <button
                   type="button"
-                  aria-label="道具画面を閉じる"
+                  aria-label={orderOpen ? "注文画面を閉じる" : "道具画面を閉じる"}
                   onClick={closeShop}
                   className="rounded-xl bg-[#232a4a] px-4 py-2 text-sm font-medium active:bg-[#2c3460]"
                 >
@@ -1646,7 +1733,9 @@ export function App() {
                   {wallet?.points ?? "…"}
                 </span>
                 <span className="ml-2 text-xs text-[#b9b4a4]">
-                  家で記録すると貯まる。初記録は高い
+                  {orderOpen
+                    ? "届くのは来週の金曜の夕方"
+                    : "家で記録すると貯まる。初記録は高い"}
                 </span>
               </p>
               {pickerDebug && (
@@ -1681,10 +1770,22 @@ export function App() {
                     toolId === "hand" ||
                     (wallet?.ownedTools[toolId] ?? false);
                   const equipped = equippedTool === toolId;
+                  const pending =
+                    wallet?.orders.some(
+                      (o) => o.kind === "tool" && o.id === toolId,
+                    ) ?? false;
                   const needsNet =
-                    toolId === "longnet" && !(wallet?.ownedTools.net ?? false);
+                    toolId === "longnet" &&
+                    !(wallet?.ownedTools.net ?? false) &&
+                    !(
+                      wallet?.orders.some(
+                        (o) => o.kind === "tool" && o.id === "net",
+                      ) ?? false
+                    );
                   const affordable =
                     wallet != null && wallet.points >= def.price;
+                  // Field screen: owned only (debug shows all).
+                  if (!pickerDebug && !orderOpen && !owned) return null;
                   return (
                     <div
                       key={toolId}
@@ -1707,8 +1808,13 @@ export function App() {
                               所持
                             </span>
                           )}
+                          {pending && (
+                            <span className="ml-2 rounded-full bg-[#ffb84d]/25 px-2 py-0.5 text-[11px] font-bold text-[#ffb84d]">
+                              配達待ち
+                            </span>
+                          )}
                         </h4>
-                        {!owned && (
+                        {!owned && !pending && (
                           <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
                             {def.price}ポイント
                           </span>
@@ -1745,20 +1851,20 @@ export function App() {
                           {def.name}に持ち替える
                         </button>
                       )}
-                      {!owned && !pickerDebug && (
+                      {!owned && !pending && orderOpen && !pickerDebug && (
                         <button
                           type="button"
-                          aria-label={`${def.name}を${def.price}ポイントで買う`}
-                          disabled={needsNet || !affordable || buyMutation.isPending}
-                          onClick={() => buyMutation.mutate(toolId as "net" | "longnet")}
+                          aria-label={`${def.name}を${def.price}ポイントで注文する`}
+                          disabled={needsNet || !affordable || orderToolMutation.isPending}
+                          onClick={() => orderToolMutation.mutate(toolId as "net" | "longnet")}
                           className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
                         >
-                          {buyMutation.isPending
-                            ? "購入中…"
+                          {orderToolMutation.isPending
+                            ? "注文中…"
                             : needsNet
                               ? "先に網"
                               : affordable
-                                ? `${def.name}を買う（${def.price}ポイント）`
+                                ? `${def.name}を注文する（${def.price}ポイント）`
                                 : `あと${def.price - (wallet?.points ?? 0)}ポイント`}
                         </button>
                       )}
@@ -1773,11 +1879,21 @@ export function App() {
                 {ITEM_ORDER.map((itemId) => {
                   const def = ITEM_DEFS[itemId];
                   const owned = wallet?.items[itemId] ?? false;
+                  const pending =
+                    wallet?.orders.some(
+                      (o) => o.kind === "item" && o.id === itemId,
+                    ) ?? false;
                   const needsFirst =
                     def.requires != null &&
-                    !(wallet?.items[def.requires] ?? false);
+                    !(wallet?.items[def.requires] ?? false) &&
+                    !(
+                      wallet?.orders.some(
+                        (o) => o.kind === "item" && o.id === def.requires,
+                      ) ?? false
+                    );
                   const affordable =
                     wallet != null && wallet.points >= def.price;
+                  if (!pickerDebug && !orderOpen && !owned) return null;
                   return (
                     <div
                       key={itemId}
@@ -1795,8 +1911,13 @@ export function App() {
                               所持
                             </span>
                           )}
+                          {pending && (
+                            <span className="ml-2 rounded-full bg-[#ffb84d]/25 px-2 py-0.5 text-[11px] font-bold text-[#ffb84d]">
+                              配達待ち
+                            </span>
+                          )}
                         </h4>
-                        {!owned && (
+                        {!owned && !pending && (
                           <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
                             {def.price}ポイント
                           </span>
@@ -1822,24 +1943,24 @@ export function App() {
                           デバッグ：{owned ? "オン" : "オフ"}
                         </button>
                       ) : (
-                        !owned && (
+                        !owned && !pending && orderOpen && (
                           <button
                             type="button"
-                            aria-label={`${def.name}を${def.price}ポイントで買う`}
+                            aria-label={`${def.name}を${def.price}ポイントで注文する`}
                             disabled={
                               needsFirst ||
                               !affordable ||
-                              buyItemMutation.isPending
+                              orderItemMutation.isPending
                             }
-                            onClick={() => buyItemMutation.mutate(itemId)}
+                            onClick={() => orderItemMutation.mutate(itemId)}
                             className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
                           >
-                            {buyItemMutation.isPending
-                              ? "購入中…"
+                            {orderItemMutation.isPending
+                              ? "注文中…"
                               : needsFirst
                                 ? `先に${ITEM_DEFS[def.requires as ItemId].name}`
                                 : affordable
-                                  ? `${def.name}を買う（${def.price}ポイント）`
+                                  ? `${def.name}を注文する（${def.price}ポイント）`
                                   : `あと${def.price - (wallet?.points ?? 0)}ポイント`}
                           </button>
                         )
@@ -1858,7 +1979,7 @@ export function App() {
           </div>
         )}
 
-        {/* Cage: contents, release, and recording at the doorstep.
+        {/* Cage: contents, release, and recording at the bookshelf.
             A cage-mate eaten by a carnivore is reported here on
             open — nothing hints at it anywhere before that. */}
         {cageOpen && (
@@ -2043,7 +2164,7 @@ export function App() {
                       </span>
                     </p>
                   )}
-                  {cage.length > 0 && homeAvailable ? (
+                  {cage.length > 0 && recordAvailable ? (
                     <button
                       type="button"
                       aria-label="かごの中身を全部記録する"
@@ -2057,7 +2178,7 @@ export function App() {
                     </button>
                   ) : cage.length > 0 ? (
                     <p className="mt-3 rounded-xl bg-[#232a4a]/70 px-3 py-2 text-center text-sm text-[#d8d2c0]">
-                      玄関で記録できる
+                      家の図鑑で記録できる
                     </p>
                   ) : null}
                 </>
@@ -2834,7 +2955,7 @@ function CatchCard({
             <span className="mt-0.5 block text-xs text-[#b9b4a4]">
               {cageFull
                 ? `かごがいっぱい（${cage.length}/${cageCapacity * cageCount}匹）`
-                : "玄関で記録するとポイントになる"}
+                : "家の図鑑で記録するとポイントになる"}
             </span>
           </p>
         )}

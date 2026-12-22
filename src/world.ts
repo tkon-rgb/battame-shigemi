@@ -37,6 +37,40 @@ export const MAP_HALF = 30;
 export const PLAY = { x0: -21.6, x1: 24.0, z0: -33.5, z1: 34.0 };
 
 /**
+ * The house (v0.6.0): south-facing front door, walkable interior
+ * with a bed, a desk with a PC (net shop) and a bookshelf (the
+ * recording zukan). The interior lives inside the same footprint;
+ * entering/leaving is a context button at the door, and while
+ * indoors the game clamps the player to `interior` and collides
+ * only with the furniture.
+ */
+export const HOUSE = {
+  cx: 19.5,
+  cz: 21.5,
+  hx: 3.2,
+  hz: 2.5,
+  /** Just outside the south door, on the spur path. */
+  doorstep: { x: 19.5, z: 25.1 },
+  /** Just inside the south door. */
+  entry: { x: 19.5, z: 23.15 },
+  interior: { x0: 16.75, x1: 22.25, z0: 19.45, z1: 23.55 },
+  bed: { x: 17.45, z: 20.45 },
+  /** Where the player stands after waking, beside the bed. */
+  bedside: { x: 18.55, z: 20.45 },
+  pc: { x: 21.2, z: 20.0 },
+  zukan: { x: 22.05, z: 22.35 },
+};
+
+export function isInHouse(x: number, z: number): boolean {
+  return (
+    x > HOUSE.cx - HOUSE.hx &&
+    x < HOUSE.cx + HOUSE.hx &&
+    z > HOUSE.cz - HOUSE.hz &&
+    z < HOUSE.cz + HOUSE.hz
+  );
+}
+
+/**
  * Wet ground the player can only enter with 長靴 (boots): the two
  * paddy plots (the levees between/around them stay walkable) and
  * the river shallows along the west, east and south banks. The
@@ -566,9 +600,8 @@ const COLONIES: Partial<
   // garden trees while クサヒバリ takes the hedge interior, so the
   // two small hedge singers separate by place as well as voice.
   kanetataki: { x: 17, z: 15.1, spreadX: 4, spreadZ: 0.7 },
-  // The mown south lawn, south of the east-west path that now
-  // runs to the west-facing door (z 20.1-22.9), apart from
-  // クチナガコオロギ's dry patch.
+  // The mown south lawn in front of the south-facing door,
+  // apart from クチナガコオロギ's dry patch.
   shibasuzu: { x: 14.5, z: 24.8, spreadX: 2.5, spreadZ: 1.0 },
   // Northwest forest floor leaf litter.
   moriokame: { x: -14, z: -20.5, spreadX: 3, spreadZ: 1.2 },
@@ -735,21 +768,24 @@ function groundTexture(): THREE.CanvasTexture {
   // The flower beds stay soil, and the dirt path painted below
   // crosses the side garden to the west-facing door.
   rect(11.25, 13.35, 23.65, 18.95, "rgba(92,138,66,0.88)");
-  rect(11.25, 20.45, 23.65, 26.25, "rgba(96,140,68,0.82)");
+  // Front garden south of the house, either side of the door spur.
+  rect(11.25, 24.15, 23.65, 25.85, "rgba(96,140,68,0.82)");
   for (let x = 11.25; x < 23.65; x += 1.55) {
     rect(x, 13.35, x + 0.78, 18.95, "rgba(255,255,220,0.055)");
-    rect(x, 20.45, x + 0.78, 26.25, "rgba(255,255,220,0.045)");
+    rect(x, 24.15, x + 0.78, 25.85, "rgba(255,255,220,0.045)");
   }
   rect(12.35, 14.05, 17.15, 16.55, "rgba(122,96,66,0.72)");
   rect(21.35, 14.05, 23.65, 16.55, "rgba(122,96,66,0.72)");
+  // Flower beds flanking the south door spur.
+  rect(16.8, 24.3, 18.45, 25.7, "rgba(122,96,66,0.72)");
+  rect(20.55, 24.3, 22.4, 25.7, "rgba(122,96,66,0.72)");
   // Dirt path: south bank up the mountain slope into the forest,
-  // branch east to the house. The branch is centred on the
-  // west-facing door (z 21.5) and ends at the west wall (x 17),
-  // so it meets the doorstep instead of the house's northwest
-  // corner as the old north-door alignment did.
+  // branch east along the front-garden fence, then a spur north
+  // through the gate to the south-facing door (v0.6.0).
   g.fillStyle = "#a98a5f";
   g.fillRect(px(-1.25), pz(-33), px(1.25) - px(-1.25), pz(34.4) - pz(-33));
-  g.fillRect(px(0), pz(20.1), px(17) - px(0), pz(22.9) - pz(20.1));
+  g.fillRect(px(0), pz(25.9), px(19.5) - px(0), pz(27.3) - pz(25.9));
+  g.fillRect(px(18.7), pz(24), px(20.3) - px(18.7), pz(27.3) - pz(24));
   // Path speckle
   for (let i = 0; i < 500; i++) {
     const along = Math.random();
@@ -759,8 +795,8 @@ function groundTexture(): THREE.CanvasTexture {
     g.fillRect(x, y, 3, 3);
   }
   for (let i = 0; i < 160; i++) {
-    const x = px(Math.random() * 17);
-    const y = pz(20.1 + Math.random() * 2.8);
+    const x = px(Math.random() * 19.5);
+    const y = pz(25.9 + Math.random() * 1.4);
     g.fillStyle = Math.random() < 0.5 ? "rgba(140,112,76,0.5)" : "rgba(196,168,124,0.5)";
     g.fillRect(x, y, 3, 3);
   }
@@ -826,9 +862,13 @@ function groundTexture(): THREE.CanvasTexture {
     g.fillRect(px(x), pz(z), 3, 3);
   }
   rect(-4.5, 23.8, 11, 26.8, "rgba(168,152,96,0.55)"); // dry ground strip
-  // Path continues south through the new habitats to the bank.
+  // Path continues south through the new habitats to the bank,
+  // and the branch + door spur are repainted over the habitat
+  // rects that would otherwise cover them.
   g.fillStyle = "#a98a5f";
   g.fillRect(px(-1.25), pz(23.8), px(1.25) - px(-1.25), pz(34.4) - pz(23.8));
+  g.fillRect(px(0), pz(25.9), px(19.5) - px(0), pz(27.3) - pz(25.9));
+  g.fillRect(px(18.7), pz(24), px(20.3) - px(18.7), pz(27.3) - pz(24));
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
@@ -940,19 +980,30 @@ const GRASS_ZONES: GrassZone[] = [
       ]),
   },
   {
-    // Side and south garden: still kept lawn, a touch less even
-    // than the front. The house and the east-west path are cut
-    // out by the global exclusions below.
+    // Front garden south of the house: kept lawn either side of
+    // the door spur. The spur, flower beds and house are cut out
+    // by the global exclusions / accept below.
+    name: "front garden south lawn",
+    kind: "lawn",
+    count: 300,
+    x0: 11.2, x1: 23.3, z0: 24.2, z1: 25.8,
+    height: [0.1, 0.16], width: [0.5, 0.64],
+    hue: [0.245, 0.285], saturation: [0.3, 0.44], lightness: [0.8, 0.94],
+    tilt: 0.035,
+    accept: (x, z) =>
+      !inRect(x, z, 16.8, 18.45, 24.3, 25.7) &&
+      !inRect(x, z, 20.55, 22.4, 24.3, 25.7) &&
+      !nearAny(x, z, [[23, 25.2, 0.62], [14.5, 24.5, 0.45]]),
+  },
+  {
+    // West side garden beside the house.
     name: "side garden lawn",
     kind: "lawn",
-    count: 340,
-    x0: 11.2, x1: 23.3, z0: 20.6, z1: 26.15,
+    count: 120,
+    x0: 11.2, x1: 16.1, z0: 19.2, z1: 24.1,
     height: [0.12, 0.22], width: [0.52, 0.66],
     hue: [0.235, 0.285], saturation: [0.3, 0.46], lightness: [0.78, 0.94],
     tilt: 0.045,
-    // The east-west path to the door is cut out globally below.
-    accept: (x, z) =>
-      !nearAny(x, z, [[23, 25.2, 0.62], [14.5, 24.5, 0.45]]),
   },
   {
     // West grass field: the tall meadow the susuki rise from.
@@ -1098,13 +1149,14 @@ const GRASS_ZONES: GrassZone[] = [
 function grassExcluded(x: number, z: number): boolean {
   return (
     Math.abs(x) < 1.72 || // north-south dirt path
-    inRect(x, z, -0.5, 17.2, 19.75, 23.25) || // east-west path to the door
+    inRect(x, z, -0.5, 19.9, 25.55, 27.65) || // branch path to the gate
+    inRect(x, z, 18.35, 20.65, 23.8, 27.65) || // door spur
     inRect(x, z, 11.75, 23.75, -13.25, 11.25) || // crop field
     inRect(x, z, -19.75, -6.25, 26.25, 32.75) || // paddy
     inRect(x, z, -5.75, 10.75, 26.25, 34.5) || // south riverbank
     inRect(x, z, 13.35, 24.5, 30.65, 34.5) || // bare gravel
     inRect(x, z, -4.75, 11.05, 23.55, 27.05) || // dry ground strip
-    inRect(x, z, 16.65, 22.35, 17.95, 25.05) || // house (west-facing: 5 wide, 6.4 deep)
+    inRect(x, z, 15.95, 23.05, 18.65, 24.35) || // house (south-facing: 6.4 wide, 5 deep)
     inRect(x, z, 7.85, 10.15, -12.6, 12.6) || // hedge interior
     x < -19.35 || x > 23.35 || z > 33.35 // river banks
   );
@@ -1475,10 +1527,17 @@ export interface World {
   lampBulb: THREE.Mesh;
   windowMat: THREE.MeshStandardMaterial;
   /** House wall/roof/window/door materials. The overhead camera
-   *  looks from the south and the front door faces west, so the
-   *  game fades these while the player is on the house's north
-   *  side, where the house would hide them from the camera. */
+   *  looks from the south, so the game fades these while the
+   *  player is on the house's north side or inside it, where the
+   *  house would hide them from the camera. */
   houseMats: THREE.MeshStandardMaterial[];
+  /** Furniture colliders inside the house (bed, desk, bookshelf);
+   *  the game collides with these only while indoors. */
+  furnitureColliders: Collider[];
+  /** Cardboard delivery box by the door; shown on Friday delivery
+   *  until the player next goes inside / the day moves on. */
+  deliveryBox: THREE.Group;
+  setDeliveryBox: (visible: boolean) => void;
   stars: THREE.Points;
   /** Crossed-card grass tufts across the satoyama (see
    *  GRASS_ZONES): the lawn mesh and the tall-weed mesh. */
@@ -2464,17 +2523,30 @@ export function buildWorld(scene: THREE.Scene): World {
     });
   }
 
-  // House in the southeast garden, front door facing west
-  // (screen-left): the group is rotated a quarter turn so the
-  // door and windows, modelled on the local north wall (-z),
-  // end up on the west wall. Footprint becomes 5 (x) by 6.4 (z).
+  // House in the southeast garden, front door facing south
+  // (v0.6.0): the group is rotated a half turn so the door and
+  // windows, modelled on the local north wall (-z), end up on
+  // the south wall facing the front garden and the path spur.
+  // Footprint is 6.4 (x) by 5 (z). The interior (floor, bed,
+  // desk + PC, bookshelf) lives inside the same footprint; the
+  // walls are double-sided so first person indoors sees them,
+  // and overhead the game fades wall/roof away.
   const house = new THREE.Group();
-  const wallMat = new THREE.MeshStandardMaterial({ color: "#e6dbc4", roughness: 0.9 });
+  const wallMat = new THREE.MeshStandardMaterial({
+    color: "#e6dbc4",
+    roughness: 0.9,
+    side: THREE.DoubleSide,
+  });
   const walls = new THREE.Mesh(new THREE.BoxGeometry(6.4, 3.1, 5), wallMat);
   walls.position.y = 1.55;
   walls.castShadow = true;
   house.add(walls);
-  const roofMat = new THREE.MeshStandardMaterial({ color: "#6b4a3a", roughness: 1, flatShading: true });
+  const roofMat = new THREE.MeshStandardMaterial({
+    color: "#6b4a3a",
+    roughness: 1,
+    flatShading: true,
+    side: THREE.DoubleSide,
+  });
   const roof = new THREE.Mesh(new THREE.ConeGeometry(4.9, 2.1, 4), roofMat);
   roof.position.y = 4.15;
   roof.rotation.y = Math.PI / 4;
@@ -2487,7 +2559,7 @@ export function buildWorld(scene: THREE.Scene): World {
     emissiveIntensity: 0,
     roughness: 0.4,
   });
-  for (const dx of [-1.7, 1.7]) {
+  for (const dx of [-1.9, 1.9]) {
     const win = new THREE.Mesh(new THREE.BoxGeometry(1.25, 1.05, 0.08), windowMat);
     win.position.set(dx, 1.75, -2.54);
     house.add(win);
@@ -2497,38 +2569,162 @@ export function buildWorld(scene: THREE.Scene): World {
   door.position.set(0, 0.95, -2.54);
   house.add(door);
   const houseMats = [wallMat, roofMat, windowMat, doorMat];
-  house.position.set(19.5, 0, 21.5);
-  house.rotation.y = Math.PI / 2;
+  house.position.set(HOUSE.cx, 0, HOUSE.cz);
+  house.rotation.y = Math.PI;
   group.add(house);
-  // The walls themselves, rotated: 5 across (x) by 6.4 deep (z).
-  colliders.push({ x: 19.5, z: 21.5, r: 0, hx: 2.5, hz: 3.2 });
+  colliders.push({ x: HOUSE.cx, z: HOUSE.cz, r: 0, hx: HOUSE.hx, hz: HOUSE.hz });
 
-  // Garden fence + flower beds
+  // Interior: wooden floor and a rug over the painted ground.
+  const interior = new THREE.Group();
+  const floor = new THREE.Mesh(
+    new THREE.PlaneGeometry(6.2, 4.8),
+    new THREE.MeshStandardMaterial({ color: "#9a7648", roughness: 0.95 }),
+  );
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set(HOUSE.cx, 0.03, HOUSE.cz);
+  floor.receiveShadow = true;
+  interior.add(floor);
+  const rug = new THREE.Mesh(
+    new THREE.PlaneGeometry(2.6, 1.8),
+    new THREE.MeshStandardMaterial({ color: "#7a4a52", roughness: 1 }),
+  );
+  rug.rotation.x = -Math.PI / 2;
+  rug.position.set(19.6, 0.045, 21.9);
+  interior.add(rug);
+  const woodMat = new THREE.MeshStandardMaterial({ color: "#7a5a3c", roughness: 0.9 });
+  const darkWoodMat = new THREE.MeshStandardMaterial({ color: "#5d4430", roughness: 0.9 });
+  const furnitureColliders: Collider[] = [];
+  const addBox = (
+    parent: THREE.Group,
+    w: number,
+    h: number,
+    d: number,
+    x: number,
+    y: number,
+    z: number,
+    mat: THREE.Material,
+  ) => {
+    const mesh = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), mat);
+    mesh.position.set(x, y, z);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parent.add(mesh);
+    return mesh;
+  };
+  // Bed along the west wall: frame, mattress, blanket, pillow.
+  addBox(interior, 1.15, 0.32, 2.15, HOUSE.bed.x, 0.16, HOUSE.bed.z, darkWoodMat);
+  addBox(
+    interior, 1.05, 0.22, 2.05, HOUSE.bed.x, 0.42, HOUSE.bed.z,
+    new THREE.MeshStandardMaterial({ color: "#e8e2d2", roughness: 1 }),
+  );
+  addBox(
+    interior, 1.08, 0.12, 1.35, HOUSE.bed.x, 0.52, HOUSE.bed.z + 0.32,
+    new THREE.MeshStandardMaterial({ color: "#5d7a9a", roughness: 1 }),
+  );
+  addBox(
+    interior, 0.7, 0.16, 0.45, HOUSE.bed.x, 0.58, HOUSE.bed.z - 0.72,
+    new THREE.MeshStandardMaterial({ color: "#f4efe2", roughness: 1 }),
+  );
+  addBox(interior, 1.15, 0.85, 0.1, HOUSE.bed.x, 0.55, HOUSE.bed.z - 1.1, darkWoodMat);
+  furnitureColliders.push({ x: HOUSE.bed.x, z: HOUSE.bed.z, r: 0, hx: 0.58, hz: 1.08 });
+  // Desk with a PC against the north wall, east side.
+  addBox(interior, 1.7, 0.08, 0.85, HOUSE.pc.x, 0.74, HOUSE.pc.z, woodMat);
+  for (const [lx, lz] of [[-0.78, -0.34], [0.78, -0.34], [-0.78, 0.34], [0.78, 0.34]] as const) {
+    addBox(interior, 0.08, 0.72, 0.08, HOUSE.pc.x + lx, 0.36, HOUSE.pc.z + lz, darkWoodMat);
+  }
+  addBox(interior, 0.95, 0.62, 0.06, HOUSE.pc.x, 1.18, HOUSE.pc.z - 0.24, darkWoodMat);
+  const screen = addBox(
+    interior, 0.86, 0.53, 0.03, HOUSE.pc.x, 1.18, HOUSE.pc.z - 0.2,
+    new THREE.MeshStandardMaterial({
+      color: "#1c2a3a",
+      emissive: "#7ab8d8",
+      emissiveIntensity: 0.85,
+      roughness: 0.35,
+    }),
+  );
+  screen.castShadow = false;
+  addBox(interior, 0.8, 0.04, 0.3, HOUSE.pc.x, 0.8, HOUSE.pc.z + 0.16, darkWoodMat);
+  // Chair in front of the desk.
+  addBox(interior, 0.48, 0.07, 0.46, HOUSE.pc.x, 0.46, HOUSE.pc.z + 0.78, woodMat);
+  addBox(interior, 0.48, 0.55, 0.07, HOUSE.pc.x, 0.78, HOUSE.pc.z + 1.0, woodMat);
+  furnitureColliders.push({ x: HOUSE.pc.x, z: HOUSE.pc.z + 0.25, r: 0, hx: 0.85, hz: 0.75 });
+  // Bookshelf against the east wall: the recording zukan lives
+  // here. Shelves of colored book spines, one big book on top.
+  addBox(interior, 0.42, 1.7, 1.9, HOUSE.zukan.x + 0.18, 0.85, HOUSE.zukan.z, darkWoodMat);
+  const bookColors = ["#a84a3a", "#3a6a8a", "#5d8a4a", "#c8a44a", "#7a4a7a", "#4a7a72"];
+  for (let shelf = 0; shelf < 3; shelf++) {
+    const sy = 0.42 + shelf * 0.48;
+    addBox(interior, 0.4, 0.05, 1.8, HOUSE.zukan.x + 0.16, sy - 0.2, HOUSE.zukan.z, woodMat);
+    for (let i = 0; i < 9; i++) {
+      const bh = 0.3 + ((i * 37 + shelf * 13) % 10) * 0.012;
+      addBox(
+        interior, 0.26, bh, 0.15,
+        HOUSE.zukan.x + 0.14, sy + bh / 2 - 0.18,
+        HOUSE.zukan.z - 0.78 + i * 0.19,
+        new THREE.MeshStandardMaterial({
+          color: bookColors[(i + shelf * 2) % bookColors.length],
+          roughness: 0.9,
+        }),
+      );
+    }
+  }
+  addBox(
+    interior, 0.34, 0.09, 0.48, HOUSE.zukan.x + 0.16, 1.75, HOUSE.zukan.z,
+    new THREE.MeshStandardMaterial({ color: "#3a5a3a", roughness: 0.85 }),
+  );
+  furnitureColliders.push({ x: HOUSE.zukan.x + 0.18, z: HOUSE.zukan.z, r: 0, hx: 0.24, hz: 0.96 });
+  // Warm ceiling light so the room reads at night too.
+  const interiorLight = new THREE.PointLight("#ffd9a8", 13, 10, 1.7);
+  interiorLight.position.set(HOUSE.cx, 2.7, HOUSE.cz);
+  interior.add(interiorLight);
+  group.add(interior);
+
+  // Cardboard delivery box beside the door (Friday deliveries).
+  const deliveryBox = new THREE.Group();
+  const boxMat = new THREE.MeshStandardMaterial({ color: "#b08a5a", roughness: 1 });
+  addBox(deliveryBox, 0.58, 0.44, 0.58, 0, 0.22, 0, boxMat);
+  addBox(
+    deliveryBox, 0.6, 0.05, 0.16, 0, 0.45, 0,
+    new THREE.MeshStandardMaterial({ color: "#8a6a42", roughness: 1 }),
+  );
+  deliveryBox.position.set(20.85, 0, 25.0);
+  deliveryBox.rotation.y = 0.35;
+  deliveryBox.visible = false;
+  group.add(deliveryBox);
+  const setDeliveryBox = (visible: boolean) => {
+    deliveryBox.visible = visible;
+  };
+
+  // Front-garden fence along the south edge, gate gap where the
+  // spur path crosses to the door.
   const fenceMat = new THREE.MeshStandardMaterial({ color: "#8a6a4a", roughness: 1 });
   for (let x = 11.5; x <= 23.5; x += 1.6) {
-    if (x > 15.5 && x < 18.5) continue; // gate gap
+    if (x > 18.2 && x < 20.8) continue; // gate gap
     const post = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.85, 0.12), fenceMat);
-    post.position.set(x, 0.42, 13.2);
+    post.position.set(x, 0.42, 25.95);
     group.add(post);
   }
-  // Two rails with the gate gap between them (the old single rail
-  // ran straight across the gate), and matching capsule colliders
-  // so the fence blocks where it stands and the gate is the way
-  // through.
-  for (const [x0, x1] of [[11.3, 15.3], [18.7, 23.7]] as const) {
+  for (const [x0, x1] of [[11.3, 18.4], [20.6, 23.7]] as const) {
     const rail = new THREE.Mesh(
       new THREE.BoxGeometry(x1 - x0, 0.09, 0.07),
       fenceMat,
     );
-    rail.position.set((x0 + x1) / 2, 0.68, 13.2);
+    rail.position.set((x0 + x1) / 2, 0.68, 25.95);
     group.add(rail);
-    colliders.push({ x: x0, z: 13.2, x2: x1, z2: 13.2, r: 0.08 });
+    colliders.push({ x: x0, z: 25.95, x2: x1, z2: 25.95, r: 0.08 });
   }
   const flowerColors = ["#e07856", "#e8b4c8", "#f2d06b", "#c86a9a", "#f5f0e0"];
   for (let i = 0; i < 70; i++) {
-    const bed = Math.random() < 0.5;
-    const x = bed ? 12.5 + Math.random() * 4.5 : 21.5 + Math.random() * 2;
-    const z = 14.2 + Math.random() * 2.2;
+    // North beds plus the two beds flanking the door spur.
+    const bedKind = i % 3;
+    const x =
+      bedKind === 0
+        ? 12.5 + Math.random() * 4.5
+        : bedKind === 1
+          ? 16.95 + Math.random() * 1.35
+          : 20.7 + Math.random() * 1.55;
+    const z =
+      bedKind === 0 ? 14.2 + Math.random() * 2.2 : 24.45 + Math.random() * 1.1;
     const stem = new THREE.Mesh(
       new THREE.CylinderGeometry(0.02, 0.02, 0.4, 4),
       new THREE.MeshStandardMaterial({ color: "#4c7038" }),
@@ -2709,11 +2905,11 @@ export function buildWorld(scene: THREE.Scene): World {
   const cap = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 10), pole.material);
   cap.position.y = 3.92;
   lampGroup.add(cap);
-  lampGroup.position.set(2.9, 0, 18.9);
+  lampGroup.position.set(2.9, 0, 25.1);
   group.add(lampGroup);
-  colliders.push({ x: 2.9, z: 18.9, r: 0.1 });
+  colliders.push({ x: 2.9, z: 25.1, r: 0.1 });
   const lampLight = new THREE.PointLight("#ffb84d", 0, 17, 1.6);
-  lampLight.position.set(2.9, 3.6, 18.9);
+  lampLight.position.set(2.9, 3.6, 25.1);
   group.add(lampLight);
 
   // Stars
@@ -2779,6 +2975,9 @@ export function buildWorld(scene: THREE.Scene): World {
     lampBulb,
     windowMat,
     houseMats,
+    furnitureColliders,
+    deliveryBox,
+    setDeliveryBox,
     stars,
     grass,
     waterTex,

@@ -27,12 +27,16 @@ export const api = {
   tickCagePredation: async (_args: Record<string, never>) =>
     store.tickCagePredation(),
   getWallet: async (_args: Record<string, never>) => store.getWallet(),
-  buyTool: async (args: Parameters<SaveStore["buyTool"]>[0]) =>
-    store.buyTool(args),
   equipTool: async (args: Parameters<SaveStore["equipTool"]>[0]) =>
     store.equipTool(args),
-  buyItem: async (args: Parameters<SaveStore["buyItem"]>[0]) =>
-    store.buyItem(args),
+  orderTool: async (args: Parameters<SaveStore["orderTool"]>[0]) =>
+    store.orderTool(args),
+  orderItem: async (args: Parameters<SaveStore["orderItem"]>[0]) =>
+    store.orderItem(args),
+  deliverOrders: async (_args: Record<string, never>) =>
+    store.deliverOrders(),
+  sleep: async (args: Parameters<SaveStore["sleep"]>[0]) =>
+    store.sleep(args),
   debugSetOwnership: async (
     args: Parameters<SaveStore["debugSetOwnership"]>[0],
   ) => store.debugSetOwnership(args),

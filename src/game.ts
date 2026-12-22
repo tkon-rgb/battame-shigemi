@@ -11,7 +11,9 @@ type Species,
 type SpeciesId,
 } from "./species";
 import {
+HOUSE,
 PLAY,
+isInHouse,
 WET_AREAS,
 bagRadiusAt,
 bagSpineAt,
@@ -29,6 +31,15 @@ type ShakeableTree,
 type World,
 } from "./world";
 import { TOOL_DEFS, type ToolId } from "./tools";
+import {
+  SEASON_END as CAL_SEASON_END,
+  SEASON_START as CAL_SEASON_START,
+  WEEKDAY_LABELS,
+  canSleep,
+  type Weekday,
+} from "./calendar";
+
+export type { Weekday };
 
 export type { ToolId };
 
@@ -42,8 +53,18 @@ export interface CatchResult {
   gameTime: string;
 }
 
-/** The one contextual action offered above the catch button. */
-export type ContextAction = "home" | "shake" | "stone" | "log";
+/** The one contextual action offered above the catch button.
+ *  Outdoors: enter the house, or shake/flip. Indoors: bed (sleep),
+ *  PC (net shop), bookshelf (record), or leave. */
+export type ContextAction =
+  | "enter"
+  | "leave"
+  | "bed"
+  | "pc"
+  | "zukan"
+  | "shake"
+  | "stone"
+  | "log";
 
 /** Always-on gear that changes what the field allows. */
 export interface FieldEquipment {
@@ -53,25 +74,37 @@ export interface FieldEquipment {
 }
 
 export interface GameEvents {
-  onClock: (label: string, phase: string, minutes: number) => void;
+  onClock: (
+    label: string,
+    phase: string,
+    minutes: number,
+    weekday: Weekday,
+  ) => void;
   /** The net connected; the in-world catch action is playing. */
   onCatchStart: (speciesId: SpeciesId) => void;
   /** The catch action finished; show the record card now. */
   onCatch: (result: CatchResult) => void;
   onMessage: (message: string) => void;
-  /** Season date changed; save=true when the player advanced a week. */
-  onDate: (dayOfYear: number, label: string, save: boolean) => void;
+  /** Season date changed; save=true when it should be persisted. */
+  onDate: (
+    dayOfYear: number,
+    label: string,
+    save: boolean,
+    weekday: Weekday,
+  ) => void;
+  /** The season wrapped past Nov 10 at midnight (all-nighter):
+   *  orders arrive as on a Friday delivery. */
+  onSeasonWrap: () => void;
   /**
-   * The contextual action to offer above the catch button: recording
-   * at the doorstep wins over tree/stone, and between those the
-   * nearer one wins. altAction is the runner-up, for when the winner
-   * cannot be shown (recording with an empty cage). atHome says the
-   * player is at the doorstep regardless of the winner.
+   * The contextual action to offer above the catch button:
+   * entering the house wins over tree/stone outdoors; indoors the
+   * nearest of bed / PC / bookshelf / door wins. altAction is the
+   * runner-up. indoor says the player is inside the house.
    */
   onContextAction: (
     action: ContextAction | null,
     altAction: ContextAction | null,
-    atHome: boolean,
+    indoor: boolean,
   ) => void;
   /** 10 game minutes passed; roll cage predation (silently). */
   onCageTick: () => void;
@@ -114,10 +147,10 @@ function voiceVolume(sp: Species, dist: number): number {
  */
 const CATCH_CARD_VOICE_SCALE = 0.25;
 
-/** A new save starts on the first morning of the season; after
- *  that, normal mode continues from the saved date and time, and
- *  only debug mode offers the 朝/昼/夕方/夜 picker. */
-const START_MIN = 360; // 6:00
+/** A new save starts on the first Friday evening of the season;
+ *  after that, normal mode continues from the saved date, weekday
+ *  and time, and only debug mode offers the 朝/昼/夕方/夜 picker. */
+const START_MIN = 1050; // 17:30
 const DAY_MIN = 1440;
 /**
  * Clock speed, unchanged by the 24時間化 (2026-12-16): the old
@@ -128,9 +161,9 @@ const DAY_MIN = 1440;
 const CLOCK_MIN_PER_SEC = 210 / 480;
 /** Season window: Jul 20 to Nov 10. */
 
-export const SEASON_START = 201;
-export const SEASON_END = 314;
-export const DEFAULT_DAY = 201; // Jul 20, season start
+export const SEASON_START = CAL_SEASON_START;
+export const SEASON_END = CAL_SEASON_END;
+export const DEFAULT_DAY = CAL_SEASON_START; // Jul 20, season start
 const WALK_SPEED = 3.4;
 const SNEAK_SPEED = 1.15;
 /** Player body radius added to every collider footprint (the torso
@@ -138,19 +171,17 @@ const SNEAK_SPEED = 1.15;
  *  footprint, so the body stops where it visually touches. */
 const PLAYER_RADIUS = 0.3;
 /**
- * Where an outing begins: just outside the house's front door
- * (the house sits at 19.5, 21.5 with its door on the west wall),
- * facing west across the garden. The title screen still frames
- * the player on the south path; start() and advanceWeek() place
- * the player here. Facing west is atan2(-1, 0) = -PI/2.
+ * Where an outing begins: just outside the south-facing front
+ * door, facing south down the spur path (facing is atan2(dx, dz),
+ * so south is 0). start() and advanceWeek() place the player here.
  */
-const DOORSTEP = { x: 15.5, z: 21.5 };
+const DOORSTEP = HOUSE.doorstep;
 /** How close the trunk / stone must be for its button to appear:
  *  arm's reach, so the player walks right up to it. */
 const SHAKE_REACH = 1.5;
 const STONE_REACH = 1.2;
 const LOG_REACH = 1.4;
-const DOOR_FACING = -Math.PI / 2;
+const DOOR_FACING = 0; // south
 
 /**
  * Net swing: a horizontal sweep (薙ぎ払い), not an overhead chop. The net
@@ -691,10 +722,14 @@ export class Game {
   private lookMode = false;
   /** House opacity, eased toward its target in updateCamera: the
    *  overhead camera looks from the south, so while the player is
-   *  on the house's north side the house fades translucent
-   *  instead of hiding the player. (The west doorstep itself is
-   *  beside the house, not behind it, so it stays solid there.) */
+   *  on the house's north side — or inside it — the house fades
+   *  translucent instead of hiding the player. */
   private houseOpacity = 1;
+  /** Weekend-calendar weekday (0=Fri..6=Thu), advanced at midnight
+   *  and by sleeping. Debug mode starts it at Friday. */
+  private weekday: Weekday = 0;
+  /** Inside the house: no insects, no swinging, furniture only. */
+  private indoor = false;
   private lookYaw = Math.PI;
   private lookPitch = -0.06;
   private lookBlend = 0;
@@ -714,7 +749,7 @@ export class Game {
   };
   private contextAction: ContextAction | null = null;
   private contextAlt: ContextAction | null = null;
-  private atHome = false;
+  private indoorReported = false;
   private cageTickAccumMin = 0;
   /** Tree currently shaking after a 木を揺らす tap. */
   private treeShake: { tree: ShakeableTree; t: number } | null = null;
@@ -863,15 +898,17 @@ export class Game {
    * unlock). With no argument (sound-position debug) the clock
    * stays where it was set.
    */
-  async start(startMin?: number): Promise<void> {
+  async start(startMin?: number, weekday?: Weekday): Promise<void> {
     // Starting always runs unpaused, even if the zukan was
     // opened (and paused the game) from the start screen beforehand.
     this.paused = false;
     this.keepVoicesWhilePaused = false;
     if (startMin != null && !this.debug) {
       this.clockMin = startMin;
+      if (weekday != null) this.weekday = weekday;
+      this.indoor = false;
       // Step out of the front door: the outing starts at the
-      // doorstep, facing west into the garden.
+      // doorstep, facing south down the spur path.
       this.playerPos.set(DOORSTEP.x, 0, DOORSTEP.z);
       this.playerVel.set(0, 0, 0);
       this.facing = DOOR_FACING;
@@ -910,7 +947,7 @@ export class Game {
       this.raf = requestAnimationFrame(loop);
     }
     this.emitClock(true);
-    this.events.onDate(this.dayOfYear, dateLabel(this.dayOfYear), false);
+    this.events.onDate(this.dayOfYear, dateLabel(this.dayOfYear), false, this.weekday);
     if (!this.debug && startMin != null) {
       // Say who is out at this hour, or the missing voices of the
       // other half of the day read as missing insects.
@@ -923,7 +960,7 @@ export class Game {
             : startMin < sunset
               ? "夜の虫は日没から"
               : "声を頼りに探そう";
-      const message = `${dateLabel(this.dayOfYear)} ${clockLabel(startMin)}。${hint}`;
+      const message = `${dateLabel(this.dayOfYear)}（${WEEKDAY_LABELS[this.weekday]}）${clockLabel(startMin)}。${hint}`;
       this.announce(`start-${startMin}`, message);
     }
   }
@@ -975,7 +1012,7 @@ export class Game {
     if (this.debug) return; // never restock away the debug insect
     const day = Math.max(SEASON_START, Math.min(SEASON_END, Math.round(dayOfYear)));
     if (day === this.dayOfYear && this.insects.length > 0) {
-      this.events.onDate(day, dateLabel(day), false);
+      this.events.onDate(day, dateLabel(day), false, this.weekday);
       return;
     }
     this.dayOfYear = day;
@@ -987,7 +1024,139 @@ export class Game {
     // the title scene matches the saved date's light (a November
     // 17:30 is already dark, an August one is not).
     if (!this.running) this.render();
-    this.events.onDate(day, dateLabel(day), false);
+    this.events.onDate(day, dateLabel(day), false, this.weekday);
+  }
+
+  /** Set the weekend weekday (from saved progress / debug toggle). */
+  setWeekday(weekday: Weekday): void {
+    this.weekday = weekday;
+    this.emitClock(true);
+  }
+
+  get isIndoor(): boolean {
+    return this.indoor;
+  }
+
+  showDeliveryBox(): void {
+    this.world.setDeliveryBox(true);
+  }
+
+  /** Current calendar state, for the sleep call. */
+  get calendarState(): { dayOfYear: number; weekday: Weekday; clockMin: number } {
+    return {
+      dayOfYear: this.dayOfYear,
+      weekday: this.weekday,
+      clockMin: Math.floor(this.clockMin),
+    };
+  }
+
+  /** Step inside through the south door. */
+  enterHouse(): void {
+    if (!this.running || this.paused || this.debug || this.indoor) return;
+    this.indoor = true;
+    this.playerPos.set(HOUSE.entry.x, 0, HOUSE.entry.z);
+    this.playerVel.set(0, 0, 0);
+    this.facing = Math.PI; // north, into the room
+    this.lookYaw = Math.PI;
+    this.lookPitch = -0.06;
+    this.player.group.position.copy(this.playerPos);
+    this.player.group.rotation.y = this.facing;
+    this.world.setDeliveryBox(false);
+    this.updateCamera(1);
+  }
+
+  /** Step back out to the doorstep. */
+  leaveHouse(): void {
+    if (!this.running || this.paused || this.debug || !this.indoor) return;
+    this.indoor = false;
+    this.playerPos.set(DOORSTEP.x, 0, DOORSTEP.z);
+    this.playerVel.set(0, 0, 0);
+    this.facing = DOOR_FACING;
+    this.lookYaw = DOOR_FACING;
+    this.lookPitch = -0.06;
+    this.player.group.position.copy(this.playerPos);
+    this.player.group.rotation.y = this.facing;
+    this.updateCamera(1);
+  }
+
+  /**
+   * The bed button: true when it is sleepable time (22:00-6:00),
+   * otherwise the short 「まだ眠くない」 hint and false. The App
+   * then runs the save-layer sleep (calendar + delivery) and
+   * hands the result to applySleep.
+   */
+  trySleep(): boolean {
+    if (!this.indoor) return false;
+    if (!canSleep(this.clockMin)) {
+      this.announceRepeat("not-sleepy", "まだ眠くない", 4000);
+      return false;
+    }
+    return true;
+  }
+
+  /** Wake up beside the bed after a save-layer sleep. */
+  applySleep(result: {
+    dayOfYear: number;
+    weekday: Weekday;
+    clockMin: number;
+    fridayDelivery: boolean;
+    delivered: string[];
+  }): void {
+    const before = this.dayOfYear;
+    this.dayOfYear = result.dayOfYear;
+    this.weekday = result.weekday;
+    this.clockMin = result.clockMin;
+    this.indoor = true;
+    this.playerPos.set(HOUSE.bedside.x, 0, HOUSE.bedside.z);
+    this.playerVel.set(0, 0, 0);
+    this.facing = Math.PI / 2; // east, away from the bed
+    this.lookYaw = Math.PI / 2;
+    this.lookPitch = -0.06;
+    this.swingT = -1;
+    this.swingCooldown = 0;
+    this.catchSeq = null;
+    this.player.group.position.copy(this.playerPos);
+    this.player.group.rotation.y = this.facing;
+    // A new weekend (or a wrapped season) restocks the cast;
+    // an ordinary night just reconciles it.
+    if (result.fridayDelivery || Math.abs(result.dayOfYear - before) > 1) {
+      this.restock();
+    } else {
+      this.reconcilePopulation();
+      for (const insect of this.insects) {
+        if (insect.species.escape?.nightRest) this.placeInsect(insect);
+      }
+    }
+    this.world.setDeliveryBox(result.delivered.length > 0);
+    this.updateEnvironment(0);
+    this.updateHeadlamp();
+    this.updateCamera(1);
+    this.emitClock(true);
+    this.events.onDate(
+      this.dayOfYear,
+      dateLabel(this.dayOfYear),
+      true,
+      this.weekday,
+    );
+    const monthChanged =
+      monthDay(before).month !== monthDay(result.dayOfYear).month &&
+      result.dayOfYear > before;
+    if (result.delivered.length > 0) {
+      this.events.onMessage(
+        `届いた：${result.delivered.join("、")}` +
+          (monthChanged ? `。${monthDay(result.dayOfYear).month}月になった` : ""),
+      );
+    } else if (result.fridayDelivery) {
+      this.events.onMessage(
+        `${dateLabel(result.dayOfYear)}（金）夕方。週末だ` +
+          (monthChanged ? `。${monthDay(result.dayOfYear).month}月になった` : ""),
+      );
+    } else {
+      this.events.onMessage(
+        `${WEEKDAY_LABELS[result.weekday]}曜の朝。${dateLabel(result.dayOfYear)}`,
+      );
+      if (monthChanged) this.announceMonthChange(before, result.dayOfYear);
+    }
   }
 
   private restock(): void {
@@ -1087,11 +1256,12 @@ export class Game {
     if (next > SEASON_END) next = SEASON_START;
     this.dayOfYear = next;
     // Keep whichever view the player is in (first person is the main
-    // one now); just face the head west again at the doorstep.
+    // one now); just face the head south again at the doorstep.
     if (this.lookMode) {
       this.lookYaw = DOOR_FACING;
       this.lookPitch = -0.06;
     }
+    this.indoor = false;
     this.playerPos.set(DOORSTEP.x, 0, DOORSTEP.z);
     this.playerVel.set(0, 0, 0);
     this.facing = DOOR_FACING;
@@ -1127,7 +1297,7 @@ export class Game {
     this.updateEnvironment(0);
     this.updateHeadlamp();
     this.emitClock(true);
-    this.events.onDate(next, dateLabel(next), true);
+    this.events.onDate(next, dateLabel(next), true, this.weekday);
     this.announceMonthChange(before, next);
   }
 
@@ -1155,7 +1325,7 @@ export class Game {
    * after 18:00.)
    */
   shakeBranch(): void {
-    if (!this.running || this.paused || this.catchSeq || this.debug) return;
+    if (!this.running || this.paused || this.catchSeq || this.debug || this.indoor) return;
     const tree = this.nearestTree()?.tree;
     if (!tree) return;
     if (this.treeShake && this.treeShake.tree !== tree) {
@@ -1252,7 +1422,7 @@ export class Game {
    * for a short window before it bolts to another stone.
    */
   flipStone(): void {
-    if (!this.running || this.paused || this.catchSeq || this.debug) return;
+    if (!this.running || this.paused || this.catchSeq || this.debug || this.indoor) return;
     if (!this.equipment.gloves) {
       this.announceRepeat("gloves-needed", "手袋がいる", 6000);
       return;
@@ -1309,7 +1479,7 @@ export class Game {
    * heavy log and damp soil.
    */
   flipLog(): void {
-    if (!this.running || this.paused || this.catchSeq || this.debug) return;
+    if (!this.running || this.paused || this.catchSeq || this.debug || this.indoor) return;
     if (!this.equipment.gloves) {
       this.announceRepeat("gloves-needed", "手袋がいる", 6000);
       return;
@@ -1513,7 +1683,7 @@ export class Game {
    * the front; see updatePlayer.
    */
   swingTool(): void {
-    if (this.debug) return; // the debug insect is not catchable
+    if (this.debug || this.indoor) return; // no swinging indoors
     if (!this.running || this.paused || this.swingCooldown > 0 || this.catchSeq) return;
     this.swingT = 0;
     this.swingCooldown = TOOL_DEFS[this.tool].cooldown;
@@ -1642,6 +1812,11 @@ export class Game {
     for (let i = 0; i < 8 && this.rivalOnTree(insect, anchor.treeIndex); i++) {
       anchor = anchorFor(insect.species);
     }
+    // No insects inside the house: ground-zone anchors can land
+    // in the footprint, so re-roll those.
+    for (let i = 0; i < 12 && isInHouse(anchor.x, anchor.z); i++) {
+      anchor = atNight ? nightAnchorFor(insect.species) : anchorFor(insect.species);
+    }
     insect.treeIndex = anchor.treeIndex ?? null;
     if (insect.species.zone === "stone") {
       // One cricket per stone: re-roll away from occupied stones.
@@ -1730,7 +1905,7 @@ export class Game {
     const label = clockLabel(this.clockMin);
     if (force || label !== this.lastClockLabel) {
       this.lastClockLabel = label;
-      this.events.onClock(label, phaseLabel(this.clockMin, this.dayOfYear), this.clockMin);
+      this.events.onClock(label, phaseLabel(this.clockMin, this.dayOfYear), this.clockMin, this.weekday);
     }
   }
 
@@ -1795,10 +1970,37 @@ export class Game {
   private advanceDate(): void {
     const before = this.dayOfYear;
     let next = before + 1;
-    if (next > SEASON_END) next = SEASON_START;
+    if (next > SEASON_END) {
+      // Past Nov 10 at midnight (stayed up past the season end):
+      // a new summer's first Friday evening, orders delivered.
+      // Sleeping on the last Saturday night wraps the same way
+      // through applySleep; this is the all-nighter path.
+      this.dayOfYear = SEASON_START;
+      this.weekday = 0;
+      this.clockMin = 1050; // 17:30
+      this.indoor = false;
+      this.playerPos.set(DOORSTEP.x, 0, DOORSTEP.z);
+      this.playerVel.set(0, 0, 0);
+      this.facing = DOOR_FACING;
+      this.lookYaw = DOOR_FACING;
+      this.restock();
+      this.updateEnvironment(0);
+      this.updateHeadlamp();
+      this.emitClock(true);
+      this.events.onDate(
+        this.dayOfYear,
+        dateLabel(this.dayOfYear),
+        true,
+        this.weekday,
+      );
+      this.events.onSeasonWrap();
+      this.events.onMessage("新しい夏。金曜の夕方");
+      return;
+    }
     this.dayOfYear = next;
+    this.weekday = ((this.weekday + 1) % 7) as Weekday;
     this.reconcilePopulation();
-    this.events.onDate(next, dateLabel(next), true);
+    this.events.onDate(next, dateLabel(next), true, this.weekday);
     this.announceMonthChange(before, next);
   }
 
@@ -1893,9 +2095,10 @@ export class Game {
     this.updateTreeShake(dt);
     this.updateFlipStones(dt);
     this.updateFlipLogs(dt);
-    const nearTree = this.debug ? null : this.nearestTree();
-    const nearStoneRaw = this.debug ? null : this.nearestFlipStone();
-    const nearLogRaw = this.debug ? null : this.nearestFlipLog();
+    const nearTree = this.debug || this.indoor ? null : this.nearestTree();
+    const nearStoneRaw =
+      this.debug || this.indoor ? null : this.nearestFlipStone();
+    const nearLogRaw = this.debug || this.indoor ? null : this.nearestFlipLog();
     // Stones and logs need gloves: without them there is no
     // button, just a short hint on approach.
     const nearStone = this.equipment.gloves ? nearStoneRaw : null;
@@ -1930,33 +2133,59 @@ export class Game {
         this.announce("log-ready", "倒木だ。「倒木をめくる」が使える");
       }
     }
-    const homeNow =
-      !this.debug &&
-      Math.hypot(
-        this.playerPos.x - DOORSTEP.x,
-        this.playerPos.z - DOORSTEP.z,
-      ) < 3.2;
-    // One contextual button above the catch button: recording at
-    // the doorstep first, otherwise whichever of tree/stone is
-    // nearer. The runner-up rides along for an empty cage.
-    const fieldCandidates: { action: ContextAction; dist: number }[] = [];
-    if (nearTree) fieldCandidates.push({ action: "shake", dist: nearTree.dist });
-    if (nearStone) fieldCandidates.push({ action: "stone", dist: nearStone.dist });
-    if (nearLog) fieldCandidates.push({ action: "log", dist: nearLog.dist });
-    fieldCandidates.sort((a, b) => a.dist - b.dist);
-    const fieldAction: ContextAction | null =
-      fieldCandidates[0]?.action ?? null;
-    const action: ContextAction | null = homeNow ? "home" : fieldAction;
-    const alt: ContextAction | null = homeNow ? fieldAction : null;
+    // One contextual button above the catch button. Outdoors:
+    // entering the house at the doorstep first, otherwise the
+    // nearer of tree/stone/log. Indoors: the nearest of bed / PC /
+    // bookshelf / door. The runner-up rides along as alt.
+    let action: ContextAction | null = null;
+    let alt: ContextAction | null = null;
+    if (this.debug) {
+      action = null;
+    } else if (this.indoor) {
+      const spots: { action: ContextAction; x: number; z: number; reach: number }[] = [
+        { action: "bed", x: HOUSE.bed.x + 0.6, z: HOUSE.bed.z, reach: 1.7 },
+        { action: "pc", x: HOUSE.pc.x, z: HOUSE.pc.z + 0.7, reach: 1.7 },
+        { action: "zukan", x: HOUSE.zukan.x - 0.3, z: HOUSE.zukan.z, reach: 1.8 },
+        { action: "leave", x: HOUSE.entry.x, z: HOUSE.entry.z + 0.4, reach: 1.6 },
+      ];
+      const near = spots
+        .map((spot) => ({
+          action: spot.action,
+          dist: Math.hypot(
+            this.playerPos.x - spot.x,
+            this.playerPos.z - spot.z,
+          ),
+          reach: spot.reach,
+        }))
+        .filter((spot) => spot.dist < spot.reach)
+        .sort((a, b) => a.dist - b.dist);
+      action = near[0]?.action ?? null;
+      alt = near[1]?.action ?? null;
+    } else {
+      const fieldCandidates: { action: ContextAction; dist: number }[] = [];
+      if (nearTree) fieldCandidates.push({ action: "shake", dist: nearTree.dist });
+      if (nearStone) fieldCandidates.push({ action: "stone", dist: nearStone.dist });
+      if (nearLog) fieldCandidates.push({ action: "log", dist: nearLog.dist });
+      fieldCandidates.sort((a, b) => a.dist - b.dist);
+      const fieldAction: ContextAction | null =
+        fieldCandidates[0]?.action ?? null;
+      const atDoor =
+        Math.hypot(
+          this.playerPos.x - DOORSTEP.x,
+          this.playerPos.z - DOORSTEP.z,
+        ) < 2.3;
+      action = atDoor ? "enter" : fieldAction;
+      alt = atDoor ? fieldAction : null;
+    }
     if (
       action !== this.contextAction ||
       alt !== this.contextAlt ||
-      homeNow !== this.atHome
+      this.indoor !== this.indoorReported
     ) {
       this.contextAction = action;
       this.contextAlt = alt;
-      this.atHome = homeNow;
-      this.events.onContextAction(action, alt, homeNow);
+      this.indoorReported = this.indoor;
+      this.events.onContextAction(action, alt, this.indoor);
     }
     this.updateCamera(dt);
     this.updateHeadlamp();
@@ -2192,9 +2421,29 @@ export class Game {
     // its neighbour, and a single pass left the player wedged in
     // gaps between overlapping colliders that looked passable.
     for (let pass = 0; pass < 3; pass++) {
-      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, PLAY.x0, PLAY.x1);
-      this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, PLAY.z0, PLAY.z1);
-      for (const c of this.world.colliders) {
+      if (this.indoor) {
+        // Indoors: the room walls and the furniture are the only
+        // bounds; the outdoor colliders (including the house box
+        // itself) do not apply.
+        const room = HOUSE.interior;
+        this.playerPos.x = THREE.MathUtils.clamp(
+          this.playerPos.x,
+          room.x0 + PLAYER_RADIUS,
+          room.x1 - PLAYER_RADIUS,
+        );
+        this.playerPos.z = THREE.MathUtils.clamp(
+          this.playerPos.z,
+          room.z0 + PLAYER_RADIUS,
+          room.z1 - PLAYER_RADIUS,
+        );
+      } else {
+        this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, PLAY.x0, PLAY.x1);
+        this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, PLAY.z0, PLAY.z1);
+      }
+      const colliders = this.indoor
+        ? this.world.furnitureColliders
+        : this.world.colliders;
+      for (const c of colliders) {
         // Closest point of the footprint to the player: the centre
         // for a circle, the nearest point on the segment for a
         // capsule (log, fence), the clamped point for a box (house).
@@ -2244,7 +2493,7 @@ export class Game {
         }
       }
       // Wet ground (paddy plots, river shallows) needs boots.
-      if (!this.equipment.boots) {
+      if (!this.indoor && !this.equipment.boots) {
         for (const a of WET_AREAS) {
           const { x, z } = this.playerPos;
           if (x > a.x0 && x < a.x1 && z > a.z0 && z < a.z1) {
@@ -2261,8 +2510,10 @@ export class Game {
         }
       }
     }
-    this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, PLAY.x0, PLAY.x1);
-    this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, PLAY.z0, PLAY.z1);
+    if (!this.indoor) {
+      this.playerPos.x = THREE.MathUtils.clamp(this.playerPos.x, PLAY.x0, PLAY.x1);
+      this.playerPos.z = THREE.MathUtils.clamp(this.playerPos.z, PLAY.z0, PLAY.z1);
+    }
     // The player stands on the terrain: climbing the north slope
     // lifts the body, the camera and the headlamp with it.
     this.playerPos.y = terrainHeight(this.playerPos.x, this.playerPos.z);
@@ -3158,7 +3409,10 @@ export class Game {
     const to = insect.pos.clone().sub(this.playerPos);
     const dist = Math.hypot(to.x, to.z);
     const singing =
-      this.isActive(sp) && insect.state === "idle" && dist < sp.voiceRange;
+      !this.indoor &&
+      this.isActive(sp) &&
+      insect.state === "idle" &&
+      dist < sp.voiceRange;
     if (
       announce &&
       singing &&
@@ -3231,6 +3485,14 @@ export class Game {
   }
 
   private updateInsects(dt: number): void {
+    if (this.indoor) {
+      // No insects indoors, and the walls keep the outside song
+      // out: voices fade to silence, nothing reacts through walls.
+      for (const insect of this.insects) {
+        insect.voice?.update(0, 0, 16000, dt);
+      }
+      return;
+    }
     const speed = this.playerSpeed();
     const movingFast = speed > 1.6;
     const movingAtAll = speed > 0.35;
@@ -3653,8 +3915,13 @@ export class Game {
     this.catchZoom +=
       ((this.catchSeq ? 1 : 0) - this.catchZoom) * Math.min(1, dt * 3.2);
     const zoomScale = 1 - this.catchZoom * 0.3;
-    const height = (portrait ? 20 : 17.5) * zoomScale * distanceScale;
-    const back = (portrait ? 16 : 13.5) * zoomScale * distanceScale;
+    // Indoors the overhead rig moves in close so the small room
+    // fills the frame instead of sitting tiny in the satoyama.
+    const indoorScale = this.indoor ? 0.42 : 1;
+    const height =
+      (portrait ? 20 : 17.5) * zoomScale * distanceScale * indoorScale;
+    const back =
+      (portrait ? 16 : 13.5) * zoomScale * distanceScale * indoorScale;
     // Before starting, frame the player between the title and the menu.
     const introShift = this.running ? 0 : 2.5 * distanceScale;
     const overheadPos = new THREE.Vector3(
@@ -3691,10 +3958,11 @@ export class Game {
     // eye level the house is scenery again and stays solid.
     const houseBlocks =
       b < 0.5 &&
-      this.playerPos.z < 21.5 &&
-      this.playerPos.z > 9 &&
-      this.playerPos.x > 16.3 &&
-      this.playerPos.x < 22.7;
+      (this.indoor ||
+        (this.playerPos.z < HOUSE.cz &&
+          this.playerPos.z > 9 &&
+          this.playerPos.x > HOUSE.cx - HOUSE.hx &&
+          this.playerPos.x < HOUSE.cx + HOUSE.hx));
     const houseTarget = houseBlocks ? 0.18 : 1;
     this.houseOpacity =
       dt >= 1

@@ -68,7 +68,8 @@ describe("static save store", () => {
     });
     expect(store.getProgress()).toEqual({
       dayOfYear: 201, // Jul 20
-      clockMin: 360, // 6:00
+      clockMin: 1050, // Friday 17:30
+      weekday: 0,
       debugMode: false,
     });
     expect(store.listCaptures({ limit: 500 }).captures).toEqual([]);
@@ -469,13 +470,13 @@ describe("static save store", () => {
     expect(recordOne(store2, "emma", 25).points.recordPoints).toBe(1);
   });
 
-  it("buys and equips tools at the new prices", () => {
+  it("orders tools and equips them on Friday delivery", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
-    expect(() => store.buyTool({ tool: "net" })).toThrow(
+    expect(() => store.orderTool({ tool: "net" })).toThrow(
       "ポイント不足",
     );
-    expect(() => store.buyTool({ tool: "longnet" })).toThrow(
+    expect(() => store.orderTool({ tool: "longnet" })).toThrow(
       "先に網",
     );
     expect(() => store.equipTool({ tool: "net" })).toThrow(
@@ -486,11 +487,25 @@ describe("static save store", () => {
     catchOne(store, "matsumushi");
     catchOne(store, "suzumushi");
     store.recordCage();
-    const bought = store.buyTool({ tool: "net" }).wallet;
+    // Ordering pays now but the net is unusable until delivery.
+    const ordered = store.orderTool({ tool: "net" }).wallet;
+    expect(ordered.points).toBe(100);
+    expect(ordered.ownedTools.net).toBe(false);
+    expect(ordered.orders).toEqual([{ kind: "tool", id: "net" }]);
+    expect(() => store.orderTool({ tool: "net" })).toThrow("配達待ち");
+    expect(() => store.equipTool({ tool: "net" })).toThrow("網は未所持");
+    // Orders survive a reload.
+    expect(createSaveStore(storage).getWallet().wallet.orders).toEqual([
+      { kind: "tool", id: "net" },
+    ]);
+    const delivered = store.deliverOrders();
+    expect(delivered.delivered).toEqual(["網"]);
+    const bought = delivered.wallet;
     expect(bought).toMatchObject({
       points: 100,
       ownedTool: "net",
       equippedTool: "net",
+      orders: [],
     });
     expect(store.equipTool({ tool: "hand" }).wallet.equippedTool).toBe(
       "hand",
@@ -582,10 +597,11 @@ describe("static save store", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     catchOne(store, "emma", 25);
-    store.setProgress({ dayOfYear: 255, clockMin: 1234 });
+    store.setProgress({ dayOfYear: 255, clockMin: 1234, weekday: 1 });
     expect(createSaveStore(storage).getProgress()).toEqual({
       dayOfYear: 255,
       clockMin: 1234,
+      weekday: 1,
       debugMode: false,
     });
     // Partial updates leave the other fields alone.
@@ -593,6 +609,7 @@ describe("static save store", () => {
     expect(createSaveStore(storage).getProgress()).toEqual({
       dayOfYear: 255,
       clockMin: 60,
+      weekday: 1,
       debugMode: false,
     });
     expect(() => store.setProgress({ clockMin: 1440 })).toThrow();
@@ -600,7 +617,8 @@ describe("static save store", () => {
 
     const reset = store.resetSave();
     expect(reset.dayOfYear).toBe(201);
-    expect(reset.clockMin).toBe(360);
+    expect(reset.clockMin).toBe(1050);
+    expect(reset.weekday).toBe(0);
     expect(reset.debugMode).toBe(false);
     expect(reset.wallet).toMatchObject({
       points: 0,
@@ -621,12 +639,12 @@ describe("static save store", () => {
     expect(store.getWallet().wallet.points).toBe(0);
     expect(store.getCage().cage).toEqual([]);
   });
-  it("buys gear and guides at the decided prices, in order", () => {
+  it("orders gear and guides at the decided prices, in order", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     // Not enough points yet, and the advanced guide needs basic.
-    expect(() => store.buyItem({ item: "gloves" })).toThrow("ポイント不足");
-    expect(() => store.buyItem({ item: "guideAdvanced" })).toThrow(
+    expect(() => store.orderItem({ item: "gloves" })).toThrow("ポイント不足");
+    expect(() => store.orderItem({ item: "guideAdvanced" })).toThrow(
       "先にフィールドガイド入門",
     );
     seedPoints(storage, store, 10000);
@@ -641,14 +659,18 @@ describe("static save store", () => {
     } as const;
     let points = 10000;
     for (const [item, price] of Object.entries(prices)) {
-      const wallet = store.buyItem({
+      const wallet = store.orderItem({
         item: item as keyof typeof prices,
       }).wallet;
       points -= price;
       expect(wallet.points).toBe(points);
-      expect(wallet.items[item as keyof typeof prices]).toBe(true);
+      // Paid, but not usable until the Friday delivery.
+      expect(wallet.items[item as keyof typeof prices]).toBe(false);
     }
-    expect(() => store.buyItem({ item: "gloves" })).toThrow("手袋は所持している");
+    expect(() => store.orderItem({ item: "gloves" })).toThrow("配達待ち");
+    const delivered = store.deliverOrders();
+    expect(delivered.delivered).toHaveLength(7);
+    expect(() => store.orderItem({ item: "gloves" })).toThrow("手袋は所持している");
     // Ownership persists across reload.
     const reloaded = createSaveStore(storage).getWallet().wallet;
     expect(reloaded.points).toBe(points);
@@ -673,7 +695,8 @@ describe("static save store", () => {
     expect(() =>
       store.addToCage({ item: early.cageItem, cageIndex: 1 }),
     ).toThrow("そのカゴは持っていない");
-    store.buyItem({ item: "cage2" });
+    store.orderItem({ item: "cage2" });
+    store.deliverOrders();
     expect(store.getCage()).toMatchObject({ capacity: 5, cageCount: 2 });
 
     // Carnivore in cage 1, small prey in cage 2: no predation.
@@ -708,7 +731,8 @@ describe("static save store", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     seedPoints(storage, store, 10000);
-    store.buyItem({ item: "cageExpand" });
+    store.orderItem({ item: "cageExpand" });
+    store.deliverOrders();
     expect(store.getCage()).toMatchObject({ capacity: 10, cageCount: 1 });
     for (let i = 0; i < 10; i++) catchOne(store, "emma", 25);
     const overflow = recordOne(store, "emma", 25).cageItem;
@@ -878,6 +902,7 @@ describe("static save store", () => {
     expect(reloaded.getProgress()).toEqual({
       dayOfYear: 230,
       clockMin: 1050,
+      weekday: 0,
       debugMode: false,
     });
     expect(reloaded.getWallet().wallet.points).toBe(pointsBefore);
@@ -890,6 +915,7 @@ describe("static save store", () => {
     expect(store.getProgress()).toEqual({
       dayOfYear: 230,
       clockMin: 1050,
+      weekday: 0,
       debugMode: false,
     });
     expect(store.getWallet().wallet.points).toBe(pointsBefore);
@@ -910,5 +936,125 @@ describe("static save store", () => {
     expect(
       store.listCaptures({ limit: 500 }).captures.map((c) => c.speciesId),
     ).toEqual(["emma"]);
+  });
+
+  it("sleeps through the weekend and skips workdays to Friday", () => {
+    const store = createSaveStore(memoryStorage());
+    // Before 22:00 and after 6:00 there is no sleeping.
+    expect(() =>
+      store.sleep({ dayOfYear: 201, weekday: 0, clockMin: 1200 }),
+    ).toThrow("まだ眠くない");
+    expect(() =>
+      store.sleep({ dayOfYear: 202, weekday: 1, clockMin: 600 }),
+    ).toThrow("まだ眠くない");
+    // Friday night -> Saturday 6:00, Saturday night -> Sunday 6:00.
+    expect(
+      store.sleep({ dayOfYear: 201, weekday: 0, clockMin: 1350 }),
+    ).toMatchObject({
+      dayOfYear: 202,
+      weekday: 1,
+      clockMin: 360,
+      fridayDelivery: false,
+      delivered: [],
+    });
+    // Small hours of Sunday (Saturday night) -> Sunday 6:00.
+    expect(
+      store.sleep({ dayOfYear: 203, weekday: 2, clockMin: 120 }),
+    ).toMatchObject({ dayOfYear: 203, weekday: 2, clockMin: 360 });
+    // Sunday night -> next Friday 17:30, a week after the last.
+    expect(
+      store.sleep({ dayOfYear: 203, weekday: 2, clockMin: 1380 }),
+    ).toMatchObject({
+      dayOfYear: 208,
+      weekday: 0,
+      clockMin: 1050,
+      fridayDelivery: true,
+    });
+    expect(store.getProgress()).toMatchObject({
+      dayOfYear: 208,
+      weekday: 0,
+      clockMin: 1050,
+    });
+    // Month rollover: Fri Aug 30 (day 242) weekend ends Sep 1,
+    // sleeping Sunday lands Fri Sep 6 (day 249).
+    expect(
+      store.sleep({ dayOfYear: 244, weekday: 2, clockMin: 1400 }),
+    ).toMatchObject({ dayOfYear: 249, weekday: 0 });
+    // Past the season end wraps to the next summer's first Friday.
+    expect(
+      store.sleep({ dayOfYear: 314, weekday: 1, clockMin: 1400 }),
+    ).toMatchObject({
+      dayOfYear: 201,
+      weekday: 0,
+      clockMin: 1050,
+      fridayDelivery: true,
+    });
+  });
+
+  it("delivers orders when sleeping into Friday, not before", () => {
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    seedPoints(storage, store, 5000);
+    store.orderTool({ tool: "net" });
+    store.orderItem({ item: "gloves" });
+    // Friday and Saturday nights deliver nothing.
+    let result = store.sleep({ dayOfYear: 201, weekday: 0, clockMin: 1400 });
+    expect(result.delivered).toEqual([]);
+    expect(result.wallet.ownedTools.net).toBe(false);
+    result = store.sleep({ dayOfYear: 202, weekday: 1, clockMin: 1400 });
+    expect(result.delivered).toEqual([]);
+    // Sunday night: Friday delivery at the doorstep.
+    result = store.sleep({ dayOfYear: 203, weekday: 2, clockMin: 1400 });
+    expect(result.delivered).toEqual(["網", "手袋"]);
+    expect(result.wallet.ownedTools.net).toBe(true);
+    expect(result.wallet.equippedTool).toBe("net");
+    expect(result.wallet.items.gloves).toBe(true);
+    expect(result.wallet.orders).toEqual([]);
+    // Persisted across reload.
+    const reloaded = createSaveStore(storage);
+    expect(reloaded.getWallet().wallet.ownedTools.net).toBe(true);
+    expect(reloaded.getProgress()).toMatchObject({
+      dayOfYear: 208,
+      weekday: 0,
+      clockMin: 1050,
+    });
+  });
+
+  it("continues a pre-v0.6.0 save as a Friday evening", () => {
+    const storage = memoryStorage();
+    storage.setItem(
+      SAVE_KEY,
+      JSON.stringify({
+        version: 1,
+        captures: [],
+        wallet: {
+          points: 777,
+          ownedTool: "net",
+          ownedTools: { net: true, longnet: false },
+          equippedTool: "net",
+          items: { gloves: true },
+        },
+        dayOfYear: 240,
+        clockMin: 1200,
+        nextCaptureId: 1,
+        cage: [],
+        eaten: [],
+        bonusSpecies: [],
+        bonusMorphs: [],
+      }),
+    );
+    const store = createSaveStore(storage);
+    // Same date, Friday 17:30; wallet and items intact, no orders.
+    expect(store.getProgress()).toEqual({
+      dayOfYear: 240,
+      clockMin: 1050,
+      weekday: 0,
+      debugMode: false,
+    });
+    const wallet = store.getWallet().wallet;
+    expect(wallet.points).toBe(777);
+    expect(wallet.ownedTools.net).toBe(true);
+    expect(wallet.items.gloves).toBe(true);
+    expect(wallet.orders).toEqual([]);
   });
 });
