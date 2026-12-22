@@ -1,0 +1,899 @@
+import { SPECIES, type SpeciesId } from "./species";
+
+/**
+ * All insect song is real recorded audio (see species credits), played
+ * through per-individual gain / stereo-pan / lowpass nodes so direction
+ * and distance can be judged by ear. Only footsteps and the net whoosh
+ * are synthesized.
+ */
+export class AudioEngine {
+  private ctx: AudioContext | null = null;
+  private master: GainNode | null = null;
+  private buffers = new Map<SpeciesId, AudioBuffer>();
+  /** Encoded clips kept so the graph can be rebuilt on a fresh context. */
+  private rawData = new Map<SpeciesId, ArrayBuffer>();
+  private loadPromise: Promise<void> | null = null;
+  private clipSource: AudioBufferSourceNode | null = null;
+  private clipGain: GainNode | null = null;
+
+  /** Fired after the context was rebuilt; voices must be re-attached. */
+  onGraphRebuilt: (() => void) | null = null;
+
+  /**
+   * Sound may be stopped after an app switch. This is internal only:
+   * no banner is shown and no dedicated button is asked for. Recovery
+   * first retries on its own when the app returns; if iOS refuses
+   * resume() without a user gesture, the player's first ordinary game
+   * touch (stick, net, sneak, any button) drives the recovery.
+   */
+  private pendingRecovery = false;
+  /** The player has unlocked audio with a tap at least once. */
+  private unlocked = false;
+  private wasHidden = false;
+  /** The context was interrupted/suspended while the app was away. */
+  private awayInterrupted = false;
+  /**
+   * Our own resume() visibly moved the context back to "running"
+   * after the return, so the output is trusted again without waiting
+   * for a touch. If the context was already "running" when we got
+   * back (iOS can report that while the output is still silent),
+   * this stays false and the first touch does a suspend/resume cycle.
+   */
+  private autoTransitioned = false;
+  private recovering: Promise<boolean> | null = null;
+  /** A touch landed while recovery was in flight; retry once if it fails. */
+  private gestureRetryQueued = false;
+  private lastGestureAt = 0;
+  private watchdogTimer: number | null = null;
+  private returnCheckTimer: number | undefined = undefined;
+  private autoRetryTimers: number[] = [];
+  private nonRunningSince = 0;
+  private lastResumeAttempt = 0;
+  private lastCtxTime = -1;
+  private lastCtxTimeAt = 0;
+
+  constructor() {
+    // App-switch recovery. On iOS the context is left "interrupted"
+    // (or reports "running" while its clock is frozen and no sound
+    // comes out), and resume() outside a tap is sometimes refused —
+    // which is why recovery used to need a dedicated button press.
+    // Now returning to the app retries resume() on a schedule, and
+    // whatever iOS still refuses is recovered by the first ordinary
+    // game touch, with no banner in between.
+    document.addEventListener("visibilitychange", this.onVisibility);
+    window.addEventListener("pagehide", this.onPageHide);
+    window.addEventListener("pageshow", this.onPageShow);
+    window.addEventListener("blur", this.onBlur);
+    window.addEventListener("focus", this.onFocus);
+    window.addEventListener("pointerdown", this.onGesture, true);
+    window.addEventListener("touchstart", this.onGesture, true);
+    window.addEventListener("touchend", this.onGesture, true);
+    window.addEventListener("keydown", this.onGesture, true);
+  }
+
+  dispose(): void {
+    document.removeEventListener("visibilitychange", this.onVisibility);
+    window.removeEventListener("pagehide", this.onPageHide);
+    window.removeEventListener("pageshow", this.onPageShow);
+    window.removeEventListener("blur", this.onBlur);
+    window.removeEventListener("focus", this.onFocus);
+    window.removeEventListener("pointerdown", this.onGesture, true);
+    window.removeEventListener("touchstart", this.onGesture, true);
+    window.removeEventListener("touchend", this.onGesture, true);
+    window.removeEventListener("keydown", this.onGesture, true);
+    if (this.watchdogTimer !== null) window.clearInterval(this.watchdogTimer);
+    window.clearTimeout(this.returnCheckTimer);
+    this.clearAutoRetries();
+    this.stopClip();
+  }
+
+  /** Context state for the sound-position debug readout. */
+  get stateLabel(): string {
+    if (!this.ctx) return "未開始";
+    return this.pendingRecovery
+      ? `${this.ctx.state as string}・復帰待ち`
+      : (this.ctx.state as string);
+  }
+
+  private onVisibility = (): void => {
+    if (document.visibilityState === "hidden") {
+      this.markAway();
+    } else {
+      this.handleReturn();
+    }
+  };
+
+  private onPageHide = (): void => this.markAway();
+
+  private onPageShow = (): void => {
+    if (this.wasHidden) this.handleReturn();
+  };
+
+  private onBlur = (): void => this.markAway();
+
+  private onFocus = (): void => {
+    if (this.wasHidden) {
+      this.handleReturn();
+    } else if (this.ctx && this.unlocked && this.ctx.state !== "running") {
+      this.scheduleHealthCheck(900);
+    }
+  };
+
+  private onGesture = (): void => {
+    this.lastGestureAt = performance.now();
+    if (!this.ctx || !this.unlocked) return;
+    if (!this.pendingRecovery && this.ctx.state === "running") return;
+    // The first ordinary game touch after a return is the recovery
+    // gesture: stick, net, sneak, zukan — anything. No dedicated
+    // button, and the touch still does its normal job because this
+    // listener only observes (capture phase, no preventDefault).
+    if (this.recovering) {
+      // e.g. pointerdown started recovery and touchend of the same
+      // tap arrives while it is still in flight: if the first try
+      // fails (pointerdown may not count as activation on iOS),
+      // retry once on the strength of this later gesture.
+      this.gestureRetryQueued = true;
+      return;
+    }
+    void this.resumeFromGesture();
+  };
+
+  private markAway(): void {
+    this.wasHidden = true;
+    if (this.ctx && this.ctx.state !== "running") this.awayInterrupted = true;
+    this.autoTransitioned = false;
+    this.nonRunningSince = 0;
+    this.lastCtxTime = -1;
+    this.clearAutoRetries();
+  }
+
+  private handleReturn(): void {
+    const wasAway = this.wasHidden;
+    this.wasHidden = false;
+    if (!wasAway || !this.ctx || !this.unlocked) return;
+    if (this.ctx.state !== "running") this.awayInterrupted = true;
+    if (this.awayInterrupted || this.ctx.state !== "running") {
+      // Arm gesture recovery silently, then try hard to recover
+      // without any touch at all. Whether the context was merely
+      // interrupted while away no longer decides anything on its
+      // own — earlier that alone raised the banner even when the
+      // sound had already come back by itself.
+      this.pendingRecovery = true;
+      this.startAutoRecovery();
+    }
+    this.scheduleHealthCheck(700);
+  }
+
+  private clearAutoRetries(): void {
+    for (const timer of this.autoRetryTimers) window.clearTimeout(timer);
+    this.autoRetryTimers = [];
+  }
+
+  /**
+   * Retry resume() on a short schedule after returning. iOS often
+   * accepts it once the app is fully foregrounded again, just not
+   * necessarily in the first visibilitychange tick — a single
+   * attempt was the difference between "came back on its own" and
+   * "needed the button". A context still stuck "interrupted" after
+   * ~1.4s also gets one suspend/resume cycle, which can unstick it;
+   * it was silent anyway, so the cycle cannot make things worse.
+   * Anything still refused stays armed for the first game touch.
+   */
+  private startAutoRecovery(): void {
+    this.clearAutoRetries();
+    const attempt = (cycle: boolean) => {
+      if (
+        !this.pendingRecovery ||
+        !this.ctx ||
+        document.visibilityState !== "visible" ||
+        this.recovering
+      ) {
+        return;
+      }
+      if (this.ctx.state === "running") {
+        // Already running: if our own resume() got it there, the
+        // output is trusted. If it was running before we could
+        // observe a transition, it may be the silent kind — leave
+        // recovery armed for the first touch rather than cycling a
+        // possibly-audible context into a suspended one. The one
+        // exception is a verifiably frozen clock: that is certainly
+        // silent, so a cycle cannot make it worse.
+        if (this.autoTransitioned) {
+          this.clearPendingRecovery();
+        } else if (cycle) {
+          void (async () => {
+            if (await this.verifyAdvancing()) return;
+            if (!this.pendingRecovery || this.recovering) return;
+            await this.suspendCycle(false);
+            if (
+              this.pendingRecovery &&
+              this.autoTransitioned &&
+              this.ctx?.state === "running" &&
+              (await this.verifyAdvancing())
+            ) {
+              this.clearPendingRecovery();
+            }
+          })();
+        }
+        return;
+      }
+      void (async () => {
+        if (cycle) await this.suspendCycle(false);
+        else await this.attemptResume(false);
+        if (
+          this.pendingRecovery &&
+          this.autoTransitioned &&
+          this.ctx?.state === "running" &&
+          (await this.verifyAdvancing())
+        ) {
+          this.clearPendingRecovery();
+        }
+      })();
+    };
+    attempt(false);
+    for (const [delay, cycle] of [
+      [200, false],
+      [600, false],
+      [1400, true],
+      [3000, false],
+    ] as const) {
+      this.autoRetryTimers.push(
+        window.setTimeout(() => attempt(cycle), delay),
+      );
+    }
+  }
+
+  /**
+   * After returning (or an interruption while visible), give the
+   * context a moment, then arm silent gesture recovery if it is
+   * still not running or its clock is not advancing.
+   */
+  private scheduleHealthCheck(delayMs: number): void {
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const startTime = ctx.currentTime;
+    window.clearTimeout(this.returnCheckTimer);
+    this.returnCheckTimer = window.setTimeout(() => {
+      if (document.visibilityState !== "visible" || this.ctx !== ctx) return;
+      const stalled = ctx.currentTime - startTime < 0.2;
+      if (ctx.state !== "running" || stalled) {
+        this.pendingRecovery = true;
+        this.startAutoRecovery();
+      }
+    }, delayMs);
+  }
+
+  private clearPendingRecovery(): void {
+    this.pendingRecovery = false;
+    this.awayInterrupted = false;
+    this.gestureRetryQueued = false;
+    this.clearAutoRetries();
+  }
+
+  /**
+   * Watchdog for webviews where visibility/focus events never reach
+   * the page: while visible and unlocked, a context that stays
+   * non-running, or whose clock stops advancing, is stopped sound.
+   */
+  private startWatchdog(): void {
+    if (this.watchdogTimer !== null) return;
+    this.watchdogTimer = window.setInterval(() => {
+      const ctx = this.ctx;
+      if (!ctx || !this.unlocked || document.visibilityState !== "visible") {
+        this.nonRunningSince = 0;
+        this.lastCtxTime = -1;
+        return;
+      }
+      const now = performance.now();
+      if (ctx.state !== "running") {
+        if (!this.nonRunningSince) this.nonRunningSince = now;
+        if (now - this.nonRunningSince > 900 && !this.pendingRecovery) {
+          // No return event reached us, but the sound is stopped:
+          // arm silent recovery and start retrying on our own.
+          this.pendingRecovery = true;
+          this.startAutoRecovery();
+        } else if (now - this.lastResumeAttempt > 1600 && !this.recovering) {
+          // Backstop after the auto-retry schedule has run out.
+          void this.attemptResume(false);
+        }
+        this.lastCtxTime = -1;
+        return;
+      }
+      this.nonRunningSince = 0;
+      if (ctx.currentTime !== this.lastCtxTime) {
+        this.lastCtxTime = ctx.currentTime;
+        this.lastCtxTimeAt = now;
+        if (this.pendingRecovery && this.autoTransitioned) {
+          this.clearPendingRecovery();
+        }
+      } else if (now - this.lastCtxTimeAt > 1700 && !this.pendingRecovery) {
+        // "running" but the clock is frozen: silent on iOS.
+        this.pendingRecovery = true;
+        this.startAutoRecovery();
+      }
+    }, 650);
+  }
+
+  private createGraph(): AudioContext {
+    const AC =
+      window.AudioContext ??
+      (window as unknown as { webkitAudioContext: typeof AudioContext })
+        .webkitAudioContext;
+    const ctx = new AC();
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.master.gain.value = 0.9;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -18;
+    comp.ratio.value = 6;
+    this.master.connect(comp);
+    comp.connect(ctx.destination);
+    ctx.addEventListener("statechange", () => {
+      if (this.ctx !== ctx || ctx.state === "running") return;
+      if (this.wasHidden || document.visibilityState === "hidden") {
+        this.awayInterrupted = true;
+      } else if (this.unlocked) {
+        // Interrupted while visible (call, Siri, route change).
+        this.scheduleHealthCheck(900);
+      }
+    });
+    return ctx;
+  }
+
+  /** Must be called from a user gesture. */
+  ensureContext(): AudioContext {
+    if (!this.ctx) this.createGraph();
+    this.unlocked = true;
+    this.startWatchdog();
+    const ctx = this.ctx as AudioContext;
+    if (ctx.state !== "running" && !this.recovering) {
+      void this.attemptResume(true).then((ok) => {
+        if (ok) this.clearPendingRecovery();
+      });
+    }
+    return ctx;
+  }
+
+  /** Play a short silent buffer; part of the iOS unlock ritual. */
+  private playUnlockBuffer(): void {
+    if (!this.ctx || !this.master) return;
+    try {
+      const source = this.ctx.createBufferSource();
+      source.buffer = this.ctx.createBuffer(
+        1,
+        Math.max(1, Math.floor(this.ctx.sampleRate * 0.05)),
+        this.ctx.sampleRate,
+      );
+      source.connect(this.master);
+      source.start();
+    } catch {
+      /* a failed unlock buffer must not break recovery */
+    }
+  }
+
+  private async attemptResume(unlock: boolean): Promise<boolean> {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    this.lastResumeAttempt = performance.now();
+    // The unlock buffer and the resume() call itself must happen
+    // synchronously inside the gesture handler on iOS; scheduling
+    // the buffer only after resume() resolves is too late. Starting
+    // it while suspended is fine — it plays once the context runs.
+    if (unlock) this.playUnlockBuffer();
+    if (ctx.state === "running") return true;
+    try {
+      await Promise.race([
+        ctx.resume(),
+        // In a gesture a refused resume() can hang instead of
+        // rejecting; don't let it eat the whole activation window
+        // (or swallow the touchend of the same tap) before the
+        // next recovery step gets its chance.
+        new Promise<void>((resolve) =>
+          window.setTimeout(resolve, unlock ? 450 : 900),
+        ),
+      ]);
+    } catch {
+      /* resume refused; auto-retry / first-touch recovery covers it */
+    }
+    const ok = this.ctx === ctx && (ctx.state as string) === "running";
+    if (ok) {
+      // We observed the transition back to running ourselves.
+      this.autoTransitioned = true;
+      if (unlock) this.playUnlockBuffer();
+    }
+    return ok;
+  }
+
+  /**
+   * Suspend then resume. Unsticks an "interrupted" context that
+   * plain resume() cannot, and re-routes a "running" context whose
+   * output stayed silent after an app switch.
+   */
+  private async suspendCycle(unlock: boolean): Promise<boolean> {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    try {
+      await Promise.race([
+        ctx.suspend(),
+        new Promise<void>((resolve) => window.setTimeout(resolve, 450)),
+      ]);
+    } catch {
+      /* suspend refused; resume below still gets its chance */
+    }
+    if (this.ctx !== ctx) return false;
+    return this.attemptResume(unlock);
+  }
+
+  /** True only if the clock actually advances — proof of live output. */
+  private async verifyAdvancing(ms = 230): Promise<boolean> {
+    const ctx = this.ctx;
+    if (!ctx || ctx.state !== "running") return false;
+    const start = ctx.currentTime;
+    await new Promise<void>((resolve) => window.setTimeout(resolve, ms));
+    return (
+      this.ctx === ctx &&
+      (ctx.state as string) === "running" &&
+      ctx.currentTime - start > 0.05
+    );
+  }
+
+  /**
+   * Recovery driven by the player's first ordinary game touch after
+   * an app switch (never a dedicated button). Tries, in order: a
+   * plain resume + unlock buffer, a suspend/resume cycle for a
+   * context that claims "running" but may be silent, and finally
+   * rebuilding the whole graph on a fresh context (clips re-decoded
+   * from the kept bytes, voices re-attached by the game). If a
+   * further gesture landed while this was in flight — the touchend
+   * of the same tap, say — a failed pass retries once on it.
+   */
+  resumeFromGesture(): Promise<boolean> {
+    if (this.recovering) return this.recovering;
+    this.clearAutoRetries();
+    this.recovering = (async (): Promise<boolean> => {
+      for (let pass = 0; pass < 2; pass++) {
+        this.gestureRetryQueued = false;
+        if (await this.recoverOnce()) {
+          this.clearPendingRecovery();
+          return true;
+        }
+        const retryOnGesture =
+          this.gestureRetryQueued &&
+          performance.now() - this.lastGestureAt < 3000;
+        if (!retryOnGesture) break;
+      }
+      // Still stopped: stay armed for the next ordinary touch.
+      this.pendingRecovery = true;
+      return false;
+    })().finally(() => {
+      this.recovering = null;
+    });
+    return this.recovering;
+  }
+
+  private async recoverOnce(): Promise<boolean> {
+    this.unlocked = true;
+    const wasAwayInterrupted = this.awayInterrupted;
+    const wasRunning = this.ctx?.state === "running";
+    this.ensureContext();
+    if (wasRunning && wasAwayInterrupted && !this.autoTransitioned) {
+      // "Running" since before we got back, yet interrupted while
+      // away: the output may be silent even though the clock runs.
+      // A cycle inside this gesture re-routes it; plain resume()
+      // would be a no-op and prove nothing.
+      if (
+        (await this.suspendCycle(true)) &&
+        (await this.verifyAdvancing())
+      ) {
+        return true;
+      }
+    } else if (
+      (await this.attemptResume(true)) &&
+      (await this.verifyAdvancing())
+    ) {
+      return true;
+    }
+    // Dead context: rebuild the graph from scratch.
+    this.stopClip();
+    const old = this.ctx;
+    this.ctx = null;
+    this.master = null;
+    this.buffers.clear();
+    this.loadPromise = null;
+    if (old) {
+      try {
+        await Promise.race([
+          old.close(),
+          new Promise<void>((resolve) => window.setTimeout(resolve, 600)),
+        ]);
+      } catch {
+        /* already closed */
+      }
+    }
+    this.createGraph();
+    await this.loadBuffers();
+    this.onGraphRebuilt?.();
+    return (
+      (await this.attemptResume(true)) && (await this.verifyAdvancing(280))
+    );
+  }
+
+  loadBuffers(): Promise<void> {
+    if (this.loadPromise) return this.loadPromise;
+    const ctx = this.ensureContext();
+    this.loadPromise = Promise.all(
+      SPECIES.filter((s) => s.audioUrl).map(async (s) => {
+        try {
+          let raw = this.rawData.get(s.id);
+          if (!raw) {
+            const res = await fetch(s.audioUrl as string);
+            raw = await res.arrayBuffer();
+            this.rawData.set(s.id, raw);
+          }
+          // decodeAudioData detaches its input; hand it a copy so the
+          // kept bytes survive a graph rebuild.
+          const buffer = await ctx.decodeAudioData(raw.slice(0));
+          this.buffers.set(s.id, buffer);
+        } catch {
+          // A missing clip leaves that species silent rather than breaking play.
+        }
+      }),
+    ).then(() => undefined);
+    return this.loadPromise;
+  }
+
+  hasBuffer(id: SpeciesId): boolean {
+    return this.buffers.has(id);
+  }
+
+  createVoice(id: SpeciesId): Voice | null {
+    const buffer = this.buffers.get(id);
+    if (!buffer || !this.ctx || !this.master) return null;
+    return new Voice(this.ctx, this.master, buffer);
+  }
+
+  /** Non-spatial playback for the zukan. Returns a stop function. */
+  playClip(id: SpeciesId, onEnded: () => void): (() => void) | null {
+    const ctx = this.ensureContext();
+    const buffer = this.buffers.get(id);
+    if (!buffer || !this.master) {
+      void this.loadBuffers().then(() => {
+        if (this.buffers.has(id)) this.playClip(id, onEnded);
+        else onEnded();
+      });
+      return () => undefined;
+    }
+    this.stopClip();
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    source.loop = true;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    gain.gain.linearRampToValueAtTime(0.85, ctx.currentTime + 0.25);
+    source.connect(gain);
+    gain.connect(this.master);
+    source.start();
+    this.clipSource = source;
+    this.clipGain = gain;
+    return () => this.stopClip();
+  }
+
+  stopClip(): void {
+    if (!this.ctx) return;
+    const source = this.clipSource;
+    const gain = this.clipGain;
+    this.clipSource = null;
+    this.clipGain = null;
+    if (source && gain) {
+      const now = this.ctx.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0, now + 0.2);
+      window.setTimeout(() => {
+        try {
+          source.stop();
+        } catch {
+          /* already stopped */
+        }
+      }, 250);
+    }
+  }
+
+  footstep(sneaking: boolean): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.09;
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = sneaking ? 900 : 1400;
+    filter.Q.value = 0.8;
+    const gain = ctx.createGain();
+    gain.gain.value = sneaking ? 0.015 : 0.11;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+  }
+
+  netWhoosh(): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.32;
+    const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      const t = i / data.length;
+      data[i] = (Math.random() * 2 - 1) * Math.sin(Math.PI * t);
+    }
+    const source = ctx.createBufferSource();
+    source.buffer = buffer;
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.Q.value = 1.4;
+    filter.frequency.setValueAtTime(500, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(2200, ctx.currentTime + 0.16);
+    filter.frequency.exponentialRampToValueAtTime(700, ctx.currentTime + dur);
+    const gain = ctx.createGain();
+    gain.gain.value = 0.16;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+  }
+
+  private noiseBuffer(dur: number, shape: (t: number) => number): AudioBuffer {
+    const ctx = this.ctx as AudioContext;
+    const buffer = ctx.createBuffer(1, Math.max(1, ctx.sampleRate * dur), ctx.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) {
+      data[i] = (Math.random() * 2 - 1) * shape(i / data.length);
+    }
+    return buffer;
+  }
+
+  /** Wing flutter as a grasshopper flushes out of the grass. */
+  flushFlutter(dist: number): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.3;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer(
+      dur,
+      (t) => Math.sin(Math.PI * t) * (0.55 + 0.45 * Math.sin(2 * Math.PI * 26 * t * dur)),
+    );
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.Q.value = 0.9;
+    filter.frequency.setValueAtTime(2100, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(950, ctx.currentTime + dur);
+    const gain = ctx.createGain();
+    gain.gain.value = Math.min(0.16, 0.2 / (1 + dist * 0.35));
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+  }
+
+  /** The net scooping the insect up: a soft thwip plus a low thump. */
+  netCatch(): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.2;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer(dur, (t) => Math.sin(Math.PI * Math.min(1, t * 1.15)));
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(2600, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(520, ctx.currentTime + dur);
+    const gain = ctx.createGain();
+    gain.gain.value = 0.2;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+    const osc = ctx.createOscillator();
+    osc.type = "sine";
+    osc.frequency.setValueAtTime(150, ctx.currentTime);
+    osc.frequency.exponentialRampToValueAtTime(72, ctx.currentTime + 0.16);
+    const oscGain = ctx.createGain();
+    oscGain.gain.setValueAtTime(0.14, ctx.currentTime);
+    oscGain.gain.exponentialRampToValueAtTime(0.0001, ctx.currentTime + 0.2);
+    osc.connect(oscGain);
+    oscGain.connect(this.master);
+    osc.start();
+    osc.stop(ctx.currentTime + 0.22);
+  }
+
+  /** A bare hand closing on the insect: a soft grass pat, no thwip. */
+  handGrab(): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.14;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer(
+      dur,
+      (t) => Math.sin(Math.PI * Math.min(1, t * 1.3)),
+    );
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1800, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(420, ctx.currentTime + dur);
+    const gain = ctx.createGain();
+    gain.gain.value = 0.13;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+  }
+
+  /** Faint rustle of the caught insect struggling in the bag. */
+  bagRustle(): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.26;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer(
+      dur,
+      (t) => Math.sin(Math.PI * t) * (0.5 + 0.5 * Math.sin(2 * Math.PI * 17 * t * dur)),
+    );
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.frequency.value = 3200;
+    filter.Q.value = 0.7;
+    const gain = ctx.createGain();
+    gain.gain.value = 0.045;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+  }
+
+  /** Leaves rustling when a tree is shaken, insect or no insect. */
+  leafRustle(dist: number): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.6;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer(
+      dur,
+      (t) =>
+        Math.sin(Math.PI * Math.min(1, t * 1.12)) *
+        (0.55 + 0.45 * Math.sin(2 * Math.PI * 11 * t * dur)),
+    );
+    const filter = ctx.createBiquadFilter();
+    filter.type = "bandpass";
+    filter.Q.value = 0.55;
+    filter.frequency.setValueAtTime(2100, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(850, ctx.currentTime + dur);
+    const gain = ctx.createGain();
+    gain.gain.value = Math.min(0.2, 0.26 / (1 + dist * 0.3));
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+  }
+
+  /** A flat stone scraping over soil as the player slides it aside. */
+  stoneScrape(dist: number): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    const dur = 0.45;
+    const source = ctx.createBufferSource();
+    source.buffer = this.noiseBuffer(
+      dur,
+      (t) =>
+        Math.sin(Math.PI * Math.min(1, t * 1.1)) *
+        (0.6 + 0.4 * Math.sin(2 * Math.PI * 23 * t * dur)),
+    );
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.setValueAtTime(1400, ctx.currentTime);
+    filter.frequency.exponentialRampToValueAtTime(420, ctx.currentTime + dur);
+    const gain = ctx.createGain();
+    gain.gain.value = Math.min(0.22, 0.28 / (1 + dist * 0.3));
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(this.master);
+    source.start();
+  }
+
+  catchChime(): void {
+    if (!this.ctx || !this.master) return;
+    const ctx = this.ctx;
+    [880, 1318].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.value = freq;
+      const gain = ctx.createGain();
+      const start = ctx.currentTime + i * 0.12;
+      gain.gain.setValueAtTime(0, start);
+      gain.gain.linearRampToValueAtTime(0.12, start + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.7);
+      osc.connect(gain);
+      gain.connect(this.master as GainNode);
+      osc.start(start);
+      osc.stop(start + 0.75);
+    });
+  }
+
+  setMuted(muted: boolean): void {
+    if (!this.ctx || !this.master) return;
+    this.master.gain.setTargetAtTime(muted ? 0 : 0.9, this.ctx.currentTime, 0.1);
+  }
+}
+
+export class Voice {
+  private source: AudioBufferSourceNode;
+  private gain: GainNode;
+  private panner: StereoPannerNode;
+  private filter: BiquadFilterNode;
+  private ctx: AudioContext;
+  private stopped = false;
+  /** Singing envelope, eased toward the target each update. */
+  level = 0;
+
+  constructor(ctx: AudioContext, destination: GainNode, buffer: AudioBuffer) {
+    this.ctx = ctx;
+    this.source = ctx.createBufferSource();
+    this.source.buffer = buffer;
+    this.source.loop = true;
+    this.filter = ctx.createBiquadFilter();
+    this.filter.type = "lowpass";
+    this.filter.frequency.value = 16000;
+    this.gain = ctx.createGain();
+    this.gain.gain.value = 0;
+    this.panner = ctx.createStereoPanner();
+    this.source.connect(this.filter);
+    this.filter.connect(this.gain);
+    this.gain.connect(this.panner);
+    this.panner.connect(destination);
+    // Random loop offset so individuals of a species don't sing in unison.
+    this.source.start(0, Math.random() * buffer.duration);
+  }
+
+  /**
+   * pan: -1 (left) .. 1 (right) relative to the listener's facing.
+   * volume: after distance falloff; most species stay under 1, a
+   * cicada singing right beside the listener runs well past it
+   * (the master compressor keeps the peaks in check).
+   * cutoff: lowpass Hz.
+   */
+  update(pan: number, volume: number, cutoff: number, dt: number): void {
+    if (this.stopped) return;
+    const target = Math.max(0, Math.min(4.2, volume));
+    // Fast attack when a song starts, slower release when it stops,
+    // so "it went silent because I got close" reads clearly.
+    const rate = target > this.level ? 3.2 : 5.5;
+    this.level += (target - this.level) * Math.min(1, rate * dt);
+    const now = this.ctx.currentTime;
+    this.gain.gain.setTargetAtTime(this.level * 0.85, now, 0.05);
+    this.panner.pan.setTargetAtTime(
+      Math.max(-1, Math.min(1, pan)),
+      now,
+      0.05,
+    );
+    this.filter.frequency.setTargetAtTime(cutoff, now, 0.1);
+  }
+
+  stop(): void {
+    if (this.stopped) return;
+    this.stopped = true;
+    const now = this.ctx.currentTime;
+    this.gain.gain.setTargetAtTime(0, now, 0.05);
+    window.setTimeout(() => {
+      try {
+        this.source.stop();
+      } catch {
+        /* already stopped */
+      }
+      this.source.disconnect();
+    }, 300);
+  }
+}

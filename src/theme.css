@@ -1,0 +1,225 @@
+@import "tailwindcss";
+@import "tailwindcss-safe-area";
+
+@theme {
+  --text-xs: 12px;
+  --text-xs--line-height: 16px;
+  --text-sm: 14px;
+  --text-sm--line-height: 20px;
+  --text-base: 16px;
+  --text-base--line-height: 24px;
+  --text-lg: 18px;
+  --text-lg--line-height: 28px;
+  --text-xl: 20px;
+  --text-xl--line-height: 28px;
+  --text-2xl: 24px;
+  --text-2xl--line-height: 32px;
+  --text-3xl: 30px;
+  --text-3xl--line-height: 36px;
+  --text-4xl: 36px;
+  --text-4xl--line-height: 40px;
+  --text-5xl: 48px;
+  --text-5xl--line-height: 52px;
+}
+
+:root {
+  /* The scene is always dusk-to-night, so the chrome stays deep indigo
+     with warm paper text in both system modes. */
+  color-scheme: dark;
+  --bg: #141a33;
+  --surface: #1e2747;
+  --text: #f2ead8;
+  --dim: #b9b4a4;
+  --border: #3d4a78;
+  --accent: #ffb84d;
+  --on-accent: #2a1e08;
+  --radius: 14px;
+  --space-surface: var(--surface);
+  --space-surface-alt: var(--surface);
+  --space-muted: var(--dim);
+  --space-border: var(--border);
+  --space-accent: var(--accent);
+}
+
+@layer base {
+  button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
+    min-height: 2rem;
+  }
+}
+
+/* Catch celebration: banner pops while the net action plays in-world,
+   then the record card slides up and the photo settles in. */
+@keyframes catch-banner-pop {
+  0% { opacity: 0; transform: scale(0.4) rotate(-4deg); }
+  45% { opacity: 1; transform: scale(1.18) rotate(1.5deg); }
+  70% { transform: scale(0.96) rotate(0deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+.catch-banner-pop {
+  animation: catch-banner-pop 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+
+@keyframes catch-card-in {
+  from { opacity: 0; transform: translateY(56px) scale(0.97); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.catch-card-in {
+  animation: catch-card-in 0.45s cubic-bezier(0.2, 1.1, 0.35, 1) both;
+}
+
+@keyframes catch-photo-in {
+  from { opacity: 0; transform: scale(1.06); }
+  to { opacity: 1; transform: scale(1); }
+}
+.catch-photo-in {
+  animation: catch-photo-in 0.6s ease-out 0.12s both;
+}
+
+/* Title screen entrance: the title settles in first, the menu follows. */
+@keyframes title-in {
+  from { opacity: 0; transform: translateY(-18px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.title-in {
+  animation: title-in 0.7s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+@keyframes title-menu-in {
+  from { opacity: 0; transform: translateY(26px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.title-menu-in {
+  animation: title-menu-in 0.6s cubic-bezier(0.2, 0.9, 0.3, 1) 0.25s both;
+}
+
+/* Zukan detail expansion: the long explanation unfolds under its toggle. */
+@keyframes zukan-detail-in {
+  from { opacity: 0; transform: translateY(-6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+.zukan-detail-in {
+  animation: zukan-detail-in 0.28s ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .catch-banner-pop,
+  .catch-card-in,
+  .catch-photo-in,
+  .title-in,
+  .title-menu-in,
+  .zukan-detail-in {
+    animation: none;
+  }
+}
+
+/* Low-height screens: landscape phones, and the letterbox strip left
+   when a browser and the host bars take the top and bottom of a
+   landscape window. The HUD and buttons shrink so the satoyama keeps
+   what little height there is. Portrait phones are taller than this
+   and keep the original sizes. */
+@media (max-height: 520px) {
+  .hud-bar {
+    padding-right: 0.5rem;
+    padding-bottom: 0.5rem;
+    padding-left: 0.5rem;
+  }
+  .hud-clock {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  .hud-btn {
+    padding: 0.375rem 0.75rem;
+    font-size: 0.8125rem;
+  }
+  .time-skip-btn {
+    min-height: 1.75rem;
+    padding: 0.25rem 0.625rem;
+  }
+  .game-controls {
+    padding-top: 0.5rem;
+    padding-right: 0.5rem;
+    padding-left: 0.5rem;
+  }
+  .game-controls-inner {
+    gap: 0.5rem;
+  }
+  .control-btn {
+    padding: 0.5rem 0.875rem;
+    font-size: 0.8125rem;
+  }
+  .net-btn {
+    height: 3.75rem;
+    width: 3.75rem;
+    font-size: 0.8125rem;
+  }
+  .catch-banner-text {
+    font-size: 2.25rem;
+    line-height: 2.5rem;
+  }
+  .title-heading {
+    font-size: clamp(1.75rem, 9vh, 3rem);
+  }
+  .title-menu button {
+    padding-top: 0.5rem;
+    padding-bottom: 0.5rem;
+  }
+  .zukan-photo {
+    height: 7.5rem;
+  }
+  .catch-card {
+    padding: 1rem;
+  }
+  .catch-photo {
+    height: 6rem;
+  }
+}
+
+/* The letterbox strip itself: the bottom of the page can sit under
+   the host's bar, so a bottom-anchored button column gets cut off
+   (the net button half-hidden). Anchor the controls in a row under
+   the HUD instead, where they are always on screen. */
+@media (max-height: 340px) {
+  .game-controls {
+    top: 3rem;
+    bottom: auto;
+    align-items: flex-start;
+    padding: 0 0.5rem;
+  }
+  .game-controls-inner {
+    flex-direction: row;
+    align-items: center;
+  }
+  .control-btn {
+    padding: 0.4375rem 0.75rem;
+  }
+  .net-btn {
+    height: 3.25rem;
+    width: 3.25rem;
+  }
+  .message-toast {
+    top: 6.75rem;
+  }
+  .title-heading {
+    margin-top: 0.5rem;
+    font-size: clamp(1.5rem, 8vh, 2.25rem);
+  }
+  .title-menu button {
+    min-height: 1.75rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    font-size: 0.875rem;
+  }
+  .zukan-photo {
+    height: 6rem;
+  }
+  .catch-photo {
+    height: 4.5rem;
+  }
+}
+
+/* First-person mouse look without pointer lock: hide the cursor
+   over the whole game (buttons included) so it reads as FPS; Esc
+   frees the mouse and brings the cursor back. */
+.mouse-look-fallback,
+.mouse-look-fallback * {
+  cursor: none !important;
+}
