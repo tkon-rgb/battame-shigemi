@@ -2346,8 +2346,10 @@ export class Game {
     } else {
       if (tooClose) {
         this.announceRepeat(
-          "longnet-too-close",
-          "近すぎる。長網は輪が行き過ぎてしまうので、少し下がって振ろう。近い虫は普通の網や手の方が向いている",
+          "net-too-close",
+          this.tool === "longnet"
+            ? "近すぎる。長網は輪が行き過ぎてしまうので、少し下がって振ろう。近い虫は普通の網や手の方が向いている"
+            : "近すぎる。網の輪が行き過ぎてしまうので、少し下がって振ろう",
           20000,
         );
       }
@@ -2396,6 +2398,16 @@ export class Game {
             : 2.7) + def.startleBonus;
         if (d < startleRange && Math.random() < def.startleChance) {
           this.startFlee(insect);
+        } else if (
+          d < 4.5 &&
+          insect.state === "idle" &&
+          insect.species.bodyShape !== "cicada"
+        ) {
+          // The whoosh carries: singers who did not bolt fall
+          // silent for a while, so thrashing blind costs the
+          // very cue you were listening for.
+          insect.state = "silent";
+          insect.silentFor = 0;
         }
       }
     }
