@@ -43,6 +43,20 @@ function catchOne(
   return { ...result, cage };
 }
 
+/** Give the normal-mode wallet points by editing the stored save,
+ *  the way recorded catches would have. (Debug grants no longer
+ *  persist, so tests cannot fund purchases through debug mode.) */
+function seedPoints(
+  storage: ReturnType<typeof memoryStorage>,
+  store: ReturnType<typeof createSaveStore>,
+  points: number,
+) {
+  store.getWallet();
+  const raw = JSON.parse(storage.data.get(SAVE_KEY) ?? "{}");
+  raw.wallet.points = points;
+  storage.setItem(SAVE_KEY, JSON.stringify(raw));
+}
+
 describe("static save store", () => {
   it("starts bare-handed with the default season date and an empty cage", () => {
     const store = createSaveStore(memoryStorage());
@@ -518,18 +532,18 @@ describe("static save store", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     catchOne(store, "emma", 25);
-    store.setProgress({ dayOfYear: 255, clockMin: 1234, debugMode: true });
+    store.setProgress({ dayOfYear: 255, clockMin: 1234 });
     expect(createSaveStore(storage).getProgress()).toEqual({
       dayOfYear: 255,
       clockMin: 1234,
-      debugMode: true,
+      debugMode: false,
     });
     // Partial updates leave the other fields alone.
     store.setProgress({ clockMin: 60 });
     expect(createSaveStore(storage).getProgress()).toEqual({
       dayOfYear: 255,
       clockMin: 60,
-      debugMode: true,
+      debugMode: false,
     });
     expect(() => store.setProgress({ clockMin: 1440 })).toThrow();
     expect(() => store.setProgress({ dayOfYear: 100 })).toThrow();
@@ -565,10 +579,7 @@ describe("static save store", () => {
     expect(() => store.buyItem({ item: "guideAdvanced" })).toThrow(
       "先にフィールドガイド入門",
     );
-    // Fund via debug grant, then buy in normal mode.
-    store.setProgress({ debugMode: true });
-    store.debugAddPoints({ amount: 10000 });
-    store.setProgress({ debugMode: false });
+    seedPoints(storage, store, 10000);
     const prices = {
       guideBasic: 400,
       gloves: 500,
@@ -606,9 +617,7 @@ describe("static save store", () => {
   it("keeps two cages separate for capacity, predation and recording", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
-    store.setProgress({ debugMode: true });
-    store.debugAddPoints({ amount: 10000 });
-    store.setProgress({ debugMode: false });
+    seedPoints(storage, store, 10000);
     // Without the second cage, cage 2 is not available.
     const early = recordOne(store, "emma", 25);
     expect(() =>
@@ -646,10 +655,10 @@ describe("static save store", () => {
   });
 
   it("expands each cage to ten and still eats within one cage", () => {
-    const store = createSaveStore(memoryStorage());
-    store.setProgress({ debugMode: true });
-    store.debugSetOwnership({ item: "cageExpand", owned: true });
-    store.setProgress({ debugMode: false });
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    seedPoints(storage, store, 10000);
+    store.buyItem({ item: "cageExpand" });
     expect(store.getCage()).toMatchObject({ capacity: 10, cageCount: 1 });
     for (let i = 0; i < 10; i++) catchOne(store, "emma", 25);
     const overflow = recordOne(store, "emma", 25).cageItem;
@@ -709,14 +718,19 @@ describe("static save store", () => {
     wallet = store.debugSetOwnership({ item: "boots", owned: false }).wallet;
     expect(wallet.items.boots).toBe(false);
 
-    // Changes made in debug mode stay after returning to normal.
+    // Nothing from the debug session is saved: a reload during
+    // debug, and returning to normal, both see the pre-debug save
+    // (here: no save at all, so a fresh bare-handed wallet).
+    expect(storage.data.has(SAVE_KEY)).toBe(false);
+    const duringReload = createSaveStore(storage);
+    expect(duringReload.getProgress().debugMode).toBe(false);
+    expect(duringReload.getWallet().wallet.points).toBe(0);
     store.setProgress({ debugMode: false });
     const reloaded = createSaveStore(storage).getWallet().wallet;
-    expect(reloaded.points).toBe(10000);
-    expect(reloaded.ownedTools).toEqual({ net: true, longnet: false });
-    expect(reloaded.items.gloves).toBe(true);
-    expect(reloaded.items.boots).toBe(false);
-    expect(reloaded.items.guideAdvanced).toBe(true);
+    expect(reloaded.points).toBe(0);
+    expect(reloaded.ownedTools).toEqual({ net: false, longnet: false });
+    expect(reloaded.items.gloves).toBe(false);
+    expect(reloaded.items.guideAdvanced).toBe(false);
   });
 
   it("migrates a pre-v0.5.0 save without losing anything", () => {
@@ -782,4 +796,69 @@ describe("static save store", () => {
     expect(store.recordCage().total).toBe(200);
   });
 
+  it("discards everything done in debug mode when it ends", () => {
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    // A normal-mode state worth returning to.
+    catchOne(store, "emma", 25);
+    store.recordCage();
+    store.setProgress({ dayOfYear: 230, clockMin: 1050 });
+    const before = storage.data.get(SAVE_KEY);
+    const pointsBefore = store.getWallet().wallet.points;
+    expect(pointsBefore).toBeGreaterThan(0);
+
+    store.setProgress({ debugMode: true });
+    expect(store.getProgress().debugMode).toBe(true);
+    // Ownership, points, date/time, captures and recording all
+    // change inside the session...
+    store.debugAddPoints({ amount: 10000 });
+    store.debugSetOwnership({ tool: "longnet", owned: true });
+    store.debugSetOwnership({ item: "headlamp", owned: true });
+    store.setProgress({ dayOfYear: 300, clockMin: 1200 });
+    catchOne(store, "suzumushi", 18);
+    store.recordCage();
+    expect(store.getWallet().wallet.points).toBeGreaterThan(10000);
+    expect(
+      store.listCaptures({ limit: 500 }).captures.map((c) => c.speciesId),
+    ).toContain("suzumushi");
+    // ...but storage still holds the exact pre-debug save, and a
+    // reload lands in normal mode on that save.
+    expect(storage.data.get(SAVE_KEY)).toBe(before);
+    const reloaded = createSaveStore(storage);
+    expect(reloaded.getProgress()).toEqual({
+      dayOfYear: 230,
+      clockMin: 1050,
+      debugMode: false,
+    });
+    expect(reloaded.getWallet().wallet.points).toBe(pointsBefore);
+    expect(
+      reloaded.listCaptures({ limit: 500 }).captures.map((c) => c.speciesId),
+    ).toEqual(["emma"]);
+
+    // Ending debug returns this store to the pre-debug state too.
+    store.setProgress({ debugMode: false });
+    expect(store.getProgress()).toEqual({
+      dayOfYear: 230,
+      clockMin: 1050,
+      debugMode: false,
+    });
+    expect(store.getWallet().wallet.points).toBe(pointsBefore);
+    expect(store.getWallet().wallet.ownedTools.longnet).toBe(false);
+    expect(store.getWallet().wallet.items.headlamp).toBe(false);
+    expect(
+      store.listCaptures({ limit: 500 }).captures.map((c) => c.speciesId),
+    ).toEqual(["emma"]);
+    expect(store.getCage().cage).toEqual([]);
+
+    // A reset inside debug only resets the session.
+    store.setProgress({ debugMode: true });
+    const reset = store.resetSave();
+    expect(reset.debugMode).toBe(true);
+    expect(store.getWallet().wallet.points).toBe(0);
+    store.setProgress({ debugMode: false });
+    expect(store.getWallet().wallet.points).toBe(pointsBefore);
+    expect(
+      store.listCaptures({ limit: 500 }).captures.map((c) => c.speciesId),
+    ).toEqual(["emma"]);
+  });
 });

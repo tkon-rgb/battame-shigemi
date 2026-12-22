@@ -34,7 +34,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.5.0";
+const APP_VERSION = "0.5.1";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -66,8 +66,10 @@ export function App() {
   const [started, setStarted] = useState(false);
   const [startChoice, setStartChoice] = useState(2); // 夕方17:30
   const [debugMode, setDebugMode] = useState(false);
-  // Debug mode (title toggle, saved): 出かける opens the month/time
-  // picker as before. Normal mode continues from the saved date
+  // Debug mode (title long-press, never saved): 出かける opens the
+  // month/time picker as before, and nothing done in debug mode is
+  // written to the save — ending it (or reloading) returns to the
+  // pre-debug state. Normal mode continues from the saved date
   // and time; a new save starts Jul 20, 6:00.
   const [pickerDebug, setPickerDebug] = useState(false);
   // Short notice after the title long-press toggles debug mode.
@@ -299,7 +301,7 @@ export function App() {
     },
   });
   // Debug mode only: free ownership toggles and point grants.
-  // Whatever is changed here stays changed in normal mode.
+  // Session-only: discarded when debug mode ends.
   const debugOwnershipMutation = useMutation({
     mutationFn: (args: {
       tool?: "net" | "longnet";
@@ -326,10 +328,10 @@ export function App() {
     },
   });
 
-  // Restore the saved season date, time and debug toggle once loaded.
+  // Restore the saved season date and time once loaded.
   const savedDay = progressQuery.data?.dayOfYear;
   const savedProgressClock = progressQuery.data?.clockMin;
-  const savedPickerDebug = progressQuery.data?.debugMode;
+  const savedPickerDebug = progressQuery.data?.debugMode; // always false on load
   useEffect(() => {
     if (savedProgressClock != null) {
       setSavedClockMin(savedProgressClock);
@@ -637,8 +639,8 @@ export function App() {
     gameRef.current?.setPreviewTime(option.minutes);
   };
 
-  /** Confirm (debug mode): the chosen month/time become the saved
-   *  season date and time, as before. */
+  /** Confirm (debug mode): the chosen month/time apply to the
+   *  debug session only; the real save keeps its date and time. */
   const confirmOuting = () => {
     setOutingOpen(false);
     const option = START_OPTIONS[startChoice] ?? START_OPTIONS[2];
@@ -659,7 +661,26 @@ export function App() {
   const togglePickerDebug = () => {
     const next = !pickerDebug;
     setPickerDebug(next);
-    progressMutation.mutate({ debugMode: next });
+    // Ending debug mode discards everything done in it, so refresh
+    // every save-backed view from the restored pre-debug save.
+    progressMutation.mutate(
+      { debugMode: next },
+      {
+        onSuccess: (result) => {
+          void queryClient.invalidateQueries({ queryKey: ["wallet"] });
+          void queryClient.invalidateQueries({ queryKey: ["captures"] });
+          void queryClient.invalidateQueries({ queryKey: ["cage"] });
+          void queryClient.invalidateQueries({ queryKey: ["progress"] });
+          setDayOfYear(result.dayOfYear);
+          dayOfYearRef.current = result.dayOfYear;
+          setSavedClockMin(result.clockMin);
+          lastSavedClockRef.current = result.clockMin;
+          gameRef.current?.setDate(result.dayOfYear);
+          gameRef.current?.setPreviewTime(result.clockMin);
+          setShopError(null);
+        },
+      },
+    );
     setDebugNotice(next ? "デバッグ：オン" : "デバッグ：オフ");
     window.clearTimeout(debugNoticeTimer.current);
     debugNoticeTimer.current = window.setTimeout(
@@ -1641,7 +1662,7 @@ export function App() {
                     ポイント+10000
                   </button>
                   <p className="mt-1.5 text-xs text-[#d8d2c0]">
-                    各道具のON/OFFは購入なしで切り替えられる。通常モードに戻しても残る。
+                    各道具のON/OFFは購入なしで切り替えられる。デバッグを切ると元に戻る。
                   </p>
                 </div>
               )}

@@ -153,8 +153,10 @@ interface StoredSave {
   dayOfYear: number | null;
   /** Time of day in minutes; absent in pre-v0.3.3 saves. */
   clockMin: number | null;
-  /** Debug mode: pick month/time on the outing screen instead of
-   *  continuing from the saved date and time. Default off. */
+  /** Debug mode is a runtime-only session (v0.5.1): it is never
+   *  written to storage, and this flag only lives in the in-memory
+   *  overlay while a debug session runs. Stored saves always read
+   *  back as debugMode: false. */
   debugMode: boolean;
   nextCaptureId: number;
   /** Cage contents; absent in pre-v0.3.0 saves. */
@@ -325,7 +327,9 @@ function parseSave(raw: string | null): StoredSave {
       parsed.clockMin < 1440
         ? Math.floor(parsed.clockMin)
         : null;
-    const debugMode = parsed.debugMode === true;
+    // Debug mode is never restored from storage (v0.5.1): a reload
+    // always lands in normal mode with the pre-debug save intact.
+    const debugMode = false;
     const maxId = captures.reduce((max, c) => Math.max(max, c.id), 0);
     const nextCaptureId =
       typeof parsed.nextCaptureId === "number" &&
@@ -525,7 +529,7 @@ export interface SaveStore {
   /** Buy an always-on item (gear / cage / guide). */
   buyItem(args: { item: ItemId }): { wallet: Wallet };
   /** Debug mode only: toggle any ownership without paying.
-   *  The changed state persists into normal mode. */
+   *  Session-only: discarded when debug mode ends (v0.5.1). */
   debugSetOwnership(args: {
     tool?: "net" | "longnet";
     item?: ItemId;
@@ -553,12 +557,52 @@ export interface SaveStore {
  * overwritten by a stale in-memory copy.
  */
 export function createSaveStore(storage: SaveStorage): SaveStore {
+  // Debug session (v0.5.1): while debug mode runs, every read and
+  // write goes to an in-memory overlay seeded from the real save.
+  // The stored save is never touched, so ending debug mode (or
+  // reloading the page, which drops the session entirely) returns
+  // to exactly the pre-debug state: ownership, points, date, time,
+  // captures and cage changes made in debug are all discarded.
+  let debugOverlay: string | null = null;
+  let debugSnapshot: string | null = null;
+  let debugActive = false;
+
   function load(): StoredSave {
+    if (debugActive) {
+      const save = parseSave(debugOverlay);
+      save.debugMode = true;
+      return save;
+    }
     return parseSave(storage.getItem(SAVE_KEY));
   }
 
   function persist(save: StoredSave): void {
+    if (debugActive) {
+      save.debugMode = true;
+      debugOverlay = JSON.stringify(save);
+      return;
+    }
+    save.debugMode = false;
     storage.setItem(SAVE_KEY, JSON.stringify(save));
+  }
+
+  function startDebug(): void {
+    if (debugActive) return;
+    debugSnapshot = storage.getItem(SAVE_KEY);
+    debugOverlay = debugSnapshot;
+    debugActive = true;
+  }
+
+  function endDebug(): void {
+    if (!debugActive) return;
+    debugActive = false;
+    debugOverlay = null;
+    // Storage was never written during the session, but restore
+    // the snapshot anyway so the pre-debug state is exact even if
+    // another tab wrote in the meantime.
+    if (debugSnapshot == null) storage.removeItem(SAVE_KEY);
+    else storage.setItem(SAVE_KEY, debugSnapshot);
+    debugSnapshot = null;
   }
 
   /**
@@ -965,10 +1009,13 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       ) {
         throw new Error("時刻が範囲外です");
       }
+      // Toggling debug mode starts/ends the session overlay. The
+      // toggle itself is never saved: a reload is normal mode.
+      if (args.debugMode === true) startDebug();
+      if (args.debugMode === false) endDebug();
       const save = load();
       if (args.dayOfYear != null) save.dayOfYear = args.dayOfYear;
       if (args.clockMin != null) save.clockMin = Math.floor(args.clockMin);
-      if (args.debugMode != null) save.debugMode = args.debugMode;
       persist(save);
       return {
         dayOfYear: save.dayOfYear ?? DEFAULT_DAY,
@@ -979,11 +1026,17 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     },
 
     resetSave() {
-      storage.removeItem(SAVE_KEY);
+      if (debugActive) {
+        // Reset only the debug overlay; the real save survives and
+        // comes back when debug mode ends.
+        debugOverlay = null;
+      } else {
+        storage.removeItem(SAVE_KEY);
+      }
       return {
         dayOfYear: DEFAULT_DAY,
         clockMin: DEFAULT_CLOCK_MIN,
-        debugMode: false,
+        debugMode: debugActive,
         wallet: {
           points: 0,
           ownedTool: "hand",
