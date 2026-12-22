@@ -1652,7 +1652,9 @@ export class Game {
    */
   private announceMonthChange(before: number, next: number): void {
     if (monthDay(before).month !== monthDay(next).month) {
-      this.events.onMessage("新しい虫が見つかるかも");
+      this.events.onMessage(
+        `${monthDay(next).month}月になった。新しい虫が見つかるかも`,
+      );
     }
   }
 
