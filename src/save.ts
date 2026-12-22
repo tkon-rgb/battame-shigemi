@@ -521,7 +521,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         );
         if (!replaced) {
           throw new Error(
-            "かごがいっぱいです。入れ替える虫を選んでください",
+            "かごがいっぱい",
           );
         }
         save.cage = save.cage.filter(
@@ -662,13 +662,13 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       if (!next || next.id !== def.id) {
         throw new Error(
           next
-            ? `先に${next.name}を買ってください`
-            : "道具はすべて揃っています",
+            ? `先に${next.name}`
+            : "道具は全部揃っている",
         );
       }
       if (wallet.points < def.price) {
         throw new Error(
-          `ポイントが足りません（${def.name}は${def.price}ポイント、所持${wallet.points}ポイント）`,
+          `ポイント不足（${def.name}は${def.price}、所持${wallet.points}）`,
         );
       }
       wallet.points -= def.price;
@@ -682,7 +682,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       const save = load();
       const { row: wallet } = ensureWallet(save);
       if (TOOL_DEFS[args.tool].tier > TOOL_DEFS[wallet.ownedTool].tier) {
-        throw new Error(`${TOOL_DEFS[args.tool].name}はまだ持っていません`);
+        throw new Error(`${TOOL_DEFS[args.tool].name}は未所持`);
       }
       wallet.equippedTool = args.tool;
       persist(save);

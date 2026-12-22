@@ -63,7 +63,7 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
     startleChance: 1,
     actionLabel: "手で捕る",
     description:
-      "最初は素手です。かなり近づかないと届かず、逃げられやすいので、そっと歩いて寄りましょう。低い草地や地面のコオロギ、葉の上のオンブバッタあたりが狙い目です。",
+      "かなり近づかないと届かない。そっと寄ろう。狙い目は低い草地のコオロギや葉の上のオンブバッタ。",
   },
   net: {
     id: "net",
@@ -81,7 +81,7 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
     startleChance: 1,
     actionLabel: "網を振る",
     description:
-      "普通の虫取り網です。少し離れたところから薙ぎ払えて、茂みや低い枝、幹の下の方まで届きます。高いところのセミや木の上の声には届きません。",
+      "少し離れて薙ぎ払える。茂みや低い枝、幹の下の方まで。高いところには届かない。",
   },
   longnet: {
     id: "longnet",
@@ -99,7 +99,7 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
     startleChance: 1,
     actionLabel: "長網を振る",
     description:
-      "柄の長い網です。幹の高いところのツクツクボウシや、木の上で鳴く種にも届くようになります。その代わり振りが遅く、警戒心の強い虫には逃げられることがあります。輪が遠くを通るので、近すぎる虫は捕れません。少し下がって振るか、低い虫には普通の網を使いましょう。",
+      "幹の高いところや木の上にも届く。振りは遅く、近すぎる虫は捕れない。",
   },
 };
 

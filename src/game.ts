@@ -885,13 +885,13 @@ export class Game {
       const sunset = sunsetMin(this.dayOfYear);
       const hint =
         startMin < 600
-          ? "草むらでは昼の虫が鳴き始める。夜の虫は夕方まで待とう"
+          ? "昼の虫が鳴き始める"
           : startMin < 900
-            ? "日差しの中で昼の虫を探そう。南の河原や水田では、鳴かないバッタが飛び出す。夕方になると夜の声が増える"
+            ? "昼の虫を探そう"
             : startMin < sunset
-              ? "夜の虫は日が沈むころから鳴き出す"
-              : "ヘッドライトを点けて、声を頼りに探そう。鳴かないバッタは植物の上で休んでいる";
-      const message = `${dateLabel(this.dayOfYear)} ${clockLabel(startMin)}、玄関を出た。${hint}`;
+              ? "夜の虫は日没から"
+              : "声を頼りに探そう";
+      const message = `${dateLabel(this.dayOfYear)} ${clockLabel(startMin)}。${hint}`;
       this.announce(`start-${startMin}`, message);
     }
   }
@@ -934,7 +934,7 @@ export class Game {
     this.updateHeadlamp();
     await this.start();
     this.events.onMessage(
-      "音位置デバッグ：中央のニシキリギリスは逃げずに鳴き続ける。周りを歩いて、左右と前後を確かめよう",
+      "音位置デバッグ：周りを歩いて左右と前後を確かめよう",
     );
   }
 
@@ -1019,7 +1019,7 @@ export class Game {
       this.lookPitch = -0.06;
       this.announce(
         "look-mode",
-        "一人称になった。歩きながらドラッグやマウスで見回そう。声は向いている方向を基準に聞こえる",
+        "一人称。ドラッグやマウスで見回そう",
       );
     } else {
       this.facing = this.lookYaw;
@@ -1106,11 +1106,11 @@ export class Game {
       );
     } else if (arrived.length > 0) {
       this.events.onMessage(
-        `${dateLabel(next)}。${arrived.join("、")}の季節が始まった`,
+        `${dateLabel(next)}。${arrived.join("、")}の季節`,
       );
     } else if (departed.length > 0) {
       this.events.onMessage(
-        `${dateLabel(next)}。${departed.join("、")}の季節は終わった`,
+        `${dateLabel(next)}。${departed.join("、")}は終わり`,
       );
     } else {
       this.events.onMessage(
@@ -1175,7 +1175,7 @@ export class Game {
       }
       this.announceRepeat(
         "shake-cicada",
-        "幹のセミが飛び散って、別の木へ移った",
+        "セミが飛んで移った",
         4000,
       );
     } else if (target) {
@@ -1184,13 +1184,13 @@ export class Game {
       this.audio.flushFlutter(target.pos.distanceTo(this.playerPos));
       this.announceRepeat(
         "shake-down",
-        "木を揺らすと、虫が地面近くへ落ちてきた。今のうちに網で捕ろう",
+        "虫が落ちてきた。今のうち",
         4000,
       );
     } else {
       this.announceRepeat(
         "shake-empty",
-        "葉がざわざわ揺れた。虫はいないようだ",
+        "虫はいないようだ",
         4000,
       );
     }
@@ -1260,13 +1260,13 @@ export class Game {
       this.audio.flushFlutter(target.pos.distanceTo(this.playerPos));
       this.announceRepeat(
         "stone-exposed",
-        "石の下からコオロギが出てきた。今のうちに捕ろう",
+        "コオロギが出てきた。今のうち",
         4000,
       );
     } else {
       this.announceRepeat(
         "stone-empty",
-        "石をどけた。下には虫はいないようだ",
+        "下には虫はいない",
         4000,
       );
     }
@@ -1686,7 +1686,7 @@ export class Game {
       ).map((sp) => sp.name);
       this.events.onMessage(
         arrived.length > 0
-          ? `0時を過ぎて${dateLabel(next)}になった。${arrived.join("、")}の季節が近づいてきた`
+          ? `${dateLabel(next)}になった。${arrived.join("、")}の季節が近い`
           : `0時を過ぎて${dateLabel(next)}になった`,
       );
     }
@@ -1741,9 +1741,9 @@ export class Game {
     const sunrise = sunriseMin(this.dayOfYear);
     const sunset = sunsetMin(this.dayOfYear);
     const milestones: [number, string][] = [
-      [sunrise, "日が昇ってきた。昼の虫が鳴き始める"],
-      [sunset - 25, "日が沈んでいく。茂みや草むらから夜の声が増えてきた"],
-      [sunset + 35, "夜になった。立ち止まって聴き、声の左右で方向を絞ろう"],
+      [sunrise, "日が昇ってきた"],
+      [sunset - 25, "日が沈んでいく。夜の声が増えてきた"],
+      [sunset + 35, "夜になった。立ち止まって聴こう"],
     ];
     let latest: string | null = null;
     for (const [at, message] of milestones) {
@@ -1789,7 +1789,7 @@ export class Game {
       if (shakeNow && this.running) {
         this.announce(
           "shake-ready",
-          "木の横だ。「木を揺らす」を押すと、枝の虫が落ちてくることがある",
+          "木の横だ。「木を揺らす」が使える",
         );
       }
     }
@@ -1800,7 +1800,7 @@ export class Game {
       if (stoneNow && this.running) {
         this.announce(
           "stone-ready",
-          "大きな石だ。「石をどける」を押すと、下の虫が出てくることがある",
+          "大きな石だ。「石をどける」が使える",
         );
       }
     }
@@ -2378,8 +2378,8 @@ export class Game {
         this.announceRepeat(
           "net-too-close",
           this.tool === "longnet"
-            ? "近すぎる。長網は輪が行き過ぎてしまうので、少し下がって振ろう。近い虫は普通の網や手の方が向いている"
-            : "近すぎる。網の輪が行き過ぎてしまうので、少し下がって振ろう",
+            ? "近すぎる。少し下がって振ろう"
+            : "近すぎる。少し下がって振ろう",
           20000,
         );
       }
@@ -2395,11 +2395,11 @@ export class Game {
           "too-high",
           this.tool === "hand"
             ? cicada
-              ? "手が届かない高さだ。もっと低い幹の個体を探そう。網があれば届く"
-              : "手が届かない高さだ。木を揺らして落とすか、網を買おう"
+              ? "手が届かない。低い個体を探そう"
+              : "手が届かない。木を揺らすか、網を買おう"
             : cicada
-              ? "網が届かない高さだ。低い幹の個体を探すか、長網があれば届く"
-              : "網が届かない高さだ。木を揺らして落とそう。長網ならそのまま届く",
+              ? "網が届かない。長網なら届く"
+              : "網が届かない。木を揺らそう",
         );
       }
       // A missed swing shakes the plant just as a grab does: the
@@ -2725,7 +2725,7 @@ export class Game {
       if (insect.paired) {
         this.announce(
           "onbu-pair",
-          "おんぶ姿だ。上の小さいのがオス、下の大きいのがメス。メスの背に乗ったまま暮らしている",
+          "おんぶ姿だ。上がオス、下がメス",
         );
       }
     }
@@ -2993,10 +2993,10 @@ export class Game {
       this.announceRepeat(
         sp.bodyShape === "cicada" ? "voice-trunk" : "voice-above",
         sp.bodyShape === "cicada"
-          ? "声は幹の高いところから。近づいても鳴き続けるが、近づきすぎると飛んで別の木へ移る。そっと寄ろう"
+          ? "声は幹の高いところ。そっと寄ろう"
           : this.tool === "longnet"
-            ? "声が木の上から聞こえる。長網なら届くかもしれない。木の横まで行ってみよう"
-            : "声が木の上から聞こえる。木の横まで行って、木を揺らして落とそう",
+            ? "声は木の上。長網なら届くかも"
+            : "声は木の上。木を揺らして落とそう",
         40000,
       );
     }
@@ -3276,7 +3276,7 @@ export class Game {
           if (hiding && dist < 2.2) {
             this.announce(
               "kobane-hide",
-              "コバネイナゴが茎の裏に回って隠れた。反対側からそっと覗き込もう",
+              "茎の裏に回って隠れた",
             );
           }
         } else if (insect.hideAmt > 0) {
@@ -3393,7 +3393,7 @@ export class Game {
         if (insect.paired && present && dist < 2.6 && insect.opacity > 0.4) {
           this.announce(
             "onbu-pair",
-            "おんぶ姿だ。上の小さいのがオス、下の大きいのがメス。メスの背に乗ったまま暮らしている",
+            "おんぶ姿だ。上がオス、下がメス",
           );
         }
         insect.model.rotation.y +=

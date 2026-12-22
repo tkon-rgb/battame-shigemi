@@ -166,7 +166,7 @@ describe("static save store", () => {
 
     // Keeping it without a swap choice is refused.
     expect(() => store.addToCage({ item: extra.cageItem })).toThrow(
-      "かごがいっぱいです",
+      "かごがいっぱい",
     );
     // Swapping releases the chosen cage-mate and keeps the new one.
     const first = store.getCage().cage[0]!;
@@ -387,13 +387,13 @@ describe("static save store", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     expect(() => store.buyTool({ tool: "net" })).toThrow(
-      "ポイントが足りません",
+      "ポイント不足",
     );
     expect(() => store.buyTool({ tool: "longnet" })).toThrow(
-      "先に網を買ってください",
+      "先に網",
     );
     expect(() => store.equipTool({ tool: "net" })).toThrow(
-      "網はまだ持っていません",
+      "網は未所持",
     );
 
     // Two first records: 40x5 + 40x5 = 400; the net costs 300.

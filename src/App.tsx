@@ -31,7 +31,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.3.5";
+const APP_VERSION = "0.3.6";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -42,10 +42,10 @@ const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
  * runs on through the next part of the day without stopping.
  */
 const START_OPTIONS = [
-  { label: "朝", time: "6:00", minutes: 360, sub: "昼の虫が鳴き始めます" },
-  { label: "昼", time: "11:00", minutes: 660, sub: "日差しの中で探します" },
-  { label: "夕方", time: "17:30", minutes: 1050, sub: "夜の虫が鳴き出します" },
-  { label: "夜", time: "20:00", minutes: 1200, sub: "ヘッドライトで探します" },
+  { label: "朝", time: "6:00", minutes: 360, sub: "昼の虫" },
+  { label: "昼", time: "11:00", minutes: 660, sub: "昼の虫" },
+  { label: "夕方", time: "17:30", minutes: 1050, sub: "夜の虫が出る" },
+  { label: "夜", time: "20:00", minutes: 1200, sub: "ライトで探す" },
 ] as const;
 
 /**
@@ -238,7 +238,7 @@ export function App() {
       setShopError(
         error instanceof Error
           ? error.message
-          : "購入に失敗しました。もう一度試してください。",
+          : "買えなかった",
       );
     },
   });
@@ -252,7 +252,7 @@ export function App() {
       setShopError(
         error instanceof Error
           ? error.message
-          : "持ち替えに失敗しました。もう一度試してください。",
+          : "持ち替えられなかった",
       );
     },
   });
@@ -304,7 +304,7 @@ export function App() {
       setResetDone(true);
     },
     onError: () => {
-      setResetError("リセットに失敗しました。もう一度試してください。");
+      setResetError("リセットできなかった");
     },
   });
 
@@ -752,7 +752,7 @@ export function App() {
         setCatchActionError(
           error instanceof Error
             ? error.message
-            : "かごに入れられませんでした。もう一度試してください。",
+            : "かごに入れられなかった",
         );
         return;
       }
@@ -983,7 +983,7 @@ export function App() {
               {wallet && (
                 <p className="mt-3 text-center text-xs text-[#d8d2c0] drop-shadow-[0_1px_6px_rgba(20,26,51,0.9)]">
                   {wallet.justGranted
-                    ? `これまでの記録に応じて網を持った状態から始めます（${wallet.grantPoints}ポイント付き）`
+                    ? `網と${wallet.grantPoints}ポイント付きで開始`
                     : `所持${wallet.points}ポイント・装備：${TOOL_DEFS[equippedTool].name}`}
                 </p>
               )}
@@ -1035,7 +1035,7 @@ export function App() {
             >
               <div className="flex items-center justify-between gap-3">
                 <h2 className="text-lg font-bold" style={{ fontFamily: SERIF }}>
-                  いつ出かけますか？
+                  いつ出かける？
                 </h2>
                 <button
                   type="button"
@@ -1049,7 +1049,7 @@ export function App() {
               <p className="mt-4 text-sm font-medium text-[#d8d2c0]">
                 月を選ぶ
                 <span className="ml-2 text-xs font-normal text-[#b9b4a4]">
-                  季節で出る虫と景色が変わります
+                  季節で虫が変わる
                 </span>
               </p>
               <div className="mt-2">{monthOptionsGrid}</div>
@@ -1062,7 +1062,7 @@ export function App() {
               <p className="mt-4 text-sm font-medium text-[#d8d2c0]">
                 時間帯を選ぶ
                 <span className="ml-2 text-xs font-normal text-[#b9b4a4]">
-                  時間は止まらず進み続けます
+                  時間は進み続ける
                 </span>
               </p>
               <div className="mt-2">{startOptionsGrid}</div>
@@ -1097,8 +1097,7 @@ export function App() {
                     リセットしました
                   </h2>
                   <p className="mt-2 text-sm leading-relaxed text-[#d8d2c0]">
-                    図鑑の記録と季節の日付、ポイントと道具を消して、
-                    {dateLabel(DEFAULT_DAY)}から素手で始める状態になりました。
+                    記録を消して、{dateLabel(DEFAULT_DAY)}から素手で開始。
                   </p>
                   <button
                     type="button"
@@ -1115,16 +1114,15 @@ export function App() {
                     className="text-lg font-bold"
                     style={{ fontFamily: SERIF }}
                   >
-                    セーブデータをリセットしますか？
+                    リセットする？
                   </h2>
                   <p className="mt-2 text-sm leading-relaxed text-[#d8d2c0]">
-                    図鑑の捕獲記録（型の記録を含む・{captures.length}回／{caughtSpecies.size}
-                    種）と、季節の日付（現在 {dateLabel(dayOfYear)}
-                    ）、ポイントと道具が消えて、{dateLabel(DEFAULT_DAY)}
-                    から素手で最初になります。
+                    図鑑（{captures.length}回／{caughtSpecies.size}種）、日付（現在
+                    {dateLabel(dayOfYear)}）、ポイントと道具が消え、
+                    {dateLabel(DEFAULT_DAY)}から素手で最初になる。
                   </p>
                   <p className="mt-2 text-sm font-medium leading-relaxed text-[#ff9a7a]">
-                    この操作は取り消せません。
+                    取り消せない。
                   </p>
                   {resetError && (
                     <p className="mt-2 text-sm text-[#ff9a7a]">{resetError}</p>
@@ -1176,8 +1174,8 @@ export function App() {
                 </button>
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-[#d8d2c0]">
-                里山を歩いて、本物の鳴き声を頼りにバッタ目とセミを探します。声の左右と大きさで方向と距離を絞り、そっと近づいて捕りましょう。近づきすぎると鳴き止みます。
-                最初は素手。捕まえた虫は虫かご（5匹まで）に入れるか逃がすか選べて、家の玄関で売るとポイントになります。そのポイントで網、さらに長網を買えます。
+                鳴き声を頼りに虫を探して捕る。最初は素手。
+                捕まえた虫はかご（5匹まで）へ。家の玄関で売るとポイントになり、網や長網が買える。
               </p>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1186,11 +1184,12 @@ export function App() {
                 探し方
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・鳴く時間帯・場所・高さは種ごとに違います。図鑑の「時間帯」を見て、狙う時刻に探しましょう</li>
-                <li>・セミは幹に止まって鳴き続け、近づきすぎると飛んで移ります。そっと近づいて、届く高さの個体を狙いましょう</li>
-                <li>・鳴かないバッタは歩いて飛び出させ、着地先を覚えてそっと近づきます。夜は植物の上で休むのでライトで見つかります</li>
-                <li>・木の上の声は「木を揺らす」で落とします。石のそばの声は「石をどける」で出します</li>
-                <li>・ヘッドホン推奨。立ち止まると声がよく聞こえます。横向きだとイヤホンなしでも左右が分かりやすいです</li>
+                <li>・声の左右と大きさで方向と距離を絞る。近づきすぎると鳴き止む</li>
+                <li>・鳴く時間帯・場所・高さは種ごとに違う。図鑑の「時間帯」を見る</li>
+                <li>・セミは幹で鳴き続ける。近づきすぎると飛ぶ。届く高さの個体を狙う</li>
+                <li>・鳴かないバッタは歩いて飛び出させ、着地先へそっと近づく。夜は植物の上で休む</li>
+                <li>・木の上の声は「木を揺らす」、石のそばの声は「石をどける」</li>
+                <li>・ヘッドホン推奨。立ち止まるとよく聞こえる。横向きでも左右が分かりやすい</li>
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1199,11 +1198,11 @@ export function App() {
                 道具とポイント
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・捕まえたら「カゴに入れる」か「逃がす」を選びます（かごは5匹まで）。満杯のときは、中の虫と入れ替えられます</li>
-                <li>・カゴの中は時々見ましょう。家の玄関で売るとポイントになります</li>
-                <li>・売値は初記録の種が高く、新しい型も高めです。ボーナスは売れて初めて消費されるので、逃がしたり食われたりしても次に捕まえた同種に付きます</li>
-                <li>・右下の「道具」から、網（{TOOL_DEFS.net.price}ポイント）→長網（{TOOL_DEFS.longnet.price}ポイント）の順に買えます</li>
-                <li>・長網は高いところに届く代わりに振りが遅く、近すぎる虫は捕れません。少し下がって振りましょう</li>
+                <li>・捕まえたら「カゴに入れる」か「逃がす」。満杯なら中の虫と入れ替え</li>
+                <li>・カゴの中は時々見る。家の玄関で売るとポイントになる</li>
+                <li>・初記録の種と新しい型は高く売れる。ボーナスは売れて初めて消費される</li>
+                <li>・「道具」で網（{TOOL_DEFS.net.price}ポイント）→長網（{TOOL_DEFS.longnet.price}ポイント）の順に買える</li>
+                <li>・長網は高く届くが振りが遅く、近すぎる虫は捕れない</li>
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1212,10 +1211,10 @@ export function App() {
                 操作
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・移動は画面左側を触るとスティックが出ます。右下の🎥で俯瞰と一人称を切り替えられます</li>
-                <li>・一人称では右側ドラッグで見回します。移動・捕る・そっと歩く・木を揺らす・石をどけるは全部使えます</li>
+                <li>・移動は画面左側のスティック。🎥で俯瞰／一人称を切替</li>
+                <li>・一人称は右側ドラッグで見回す</li>
                 <li>・PCはWASD移動、スペースで捕る、Shiftでそっと歩く、Eで木／石、L・Fで視点切替</li>
-                <li>・時間は止まらず進み続け、0時で翌日になります。日付と時刻は保存され、次回も続きから始まります（7月20日の朝から始まり、11月10日の次は新しい夏に戻ります）。「30分進める」「翌週へ」も使えます</li>
+                <li>・時間は進み続け、0時で翌日。日付と時刻は保存され、続きから始まる（7月20日朝〜11月10日、次は新しい夏）</li>
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1224,8 +1223,8 @@ export function App() {
                 図鑑
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・捕れたら自動で図鑑に記録されます。逃がしても記録は残ります（全{SPECIES.length}種）</li>
-                <li>・緑色型・褐色型や、まれな長翅型・黒化型がいます。図鑑の写真は左右スワイプで型を切り替えられます</li>
+                <li>・捕れたら図鑑に記録される。逃がしても残る（全{SPECIES.length}種）</li>
+                <li>・緑色型・褐色型、まれな長翅型・黒化型がいる。写真はスワイプで切替</li>
               </ul>
               <div className="mb-6 mt-8">
                 <button
@@ -1473,13 +1472,12 @@ export function App() {
                   {wallet?.points ?? "…"}
                 </span>
                 <span className="ml-2 text-xs text-[#b9b4a4]">
-                  かごの中身を家で売ると貯まります。初記録の種は高く売れます
+                  家で売ると貯まる。初記録は高い
                 </span>
               </p>
               {wallet?.justGranted && (
                 <p className="mt-2 rounded-xl bg-[#87a860]/20 px-3 py-2 text-sm leading-relaxed text-[#cfe3b4]">
-                  これまでの捕獲記録に応じて、網を持った状態から始めます（
-                  {wallet.grantPoints}ポイント付き）。
+                  網と{wallet.grantPoints}ポイント付きで開始。
                 </p>
               )}
               <div className="mt-4 space-y-3">
@@ -1562,7 +1560,7 @@ export function App() {
                         <p className="mt-2 text-xs text-[#b9b4a4]">
                           先に
                           {wallet ? (nextTool(wallet.ownedTool)?.name ?? "") : ""}
-                          を買うと買えるようになります
+                          を買うと買える
                         </p>
                       )}
                     </div>
@@ -1573,7 +1571,7 @@ export function App() {
                 <p className="mt-3 text-sm text-[#ff9a7a]">{shopError}</p>
               )}
               <p className="mt-3 text-xs leading-relaxed text-[#b9b4a4]">
-                道具が増えても捕る難しさ自体は下がりません。届く場所が広がる代わりに、長網は振りが遅くなります。場面に合わせて持ち替えましょう。
+                道具で難しさは下がらない。届く場所が広がるだけ。場面で持ち替えよう。
               </p>
             </div>
           </div>
@@ -1625,7 +1623,7 @@ export function App() {
                     },
                   )}
                   <p className="mt-1 text-xs text-[#d8d2c0]">
-                    かごの中で食われてしまったようです。図鑑の記録は残っています。
+                    図鑑の記録は残っている。
                   </p>
                 </div>
               )}
@@ -1664,7 +1662,7 @@ export function App() {
                 </div>
               ) : cage.length === 0 ? (
                 <p className="mt-4 text-sm leading-relaxed text-[#d8d2c0]">
-                  かごは空っぽです。捕まえた虫を「カゴに入れる」とここに入り、家の玄関で売るとポイントになります。
+                  かごは空っぽ。
                 </p>
               ) : (
                 <>
@@ -1744,7 +1742,7 @@ export function App() {
                     </button>
                   ) : (
                     <p className="mt-3 rounded-xl bg-[#232a4a]/70 px-3 py-2 text-center text-sm text-[#d8d2c0]">
-                      家の玄関まで帰ると売れます
+                      玄関で売れる
                     </p>
                   )}
                 </>
@@ -1766,7 +1764,7 @@ export function App() {
             recordFailed={recordMutation.isError}
             error={
               recordMutation.isError
-                ? "図鑑への記録に失敗しました。もう一度試してください。"
+                ? "記録できなかった"
                 : catchActionError
             }
             playingClip={playingClip === catchResult.speciesId}
@@ -2452,17 +2450,17 @@ function CatchCard({
             </span>
             {points.isNewSpecies ? (
               <span className="ml-1.5 text-xs text-[#d8d2c0]">
-                （初記録ボーナスで高く売れます）
+                （初記録ボーナス）
               </span>
             ) : points.isRareMorph || points.isNewMorph ? (
               <span className="ml-1.5 text-xs text-[#d8d2c0]">
-                （新しい型のボーナスで高く売れます）
+                （新しい型ボーナス）
               </span>
             ) : null}
             <span className="mt-0.5 block text-xs text-[#b9b4a4]">
               {cageFull
-                ? `かごがいっぱいです（${cage.length}/${cageCapacity}匹）。逃がすか、中の虫と入れ替えましょう`
-                : "カゴに入れて家の玄関で売るとポイントになります。逃がすと図鑑の記録だけ残ります"}
+                ? `かごがいっぱい（${cage.length}/${cageCapacity}匹）`
+                : "玄関で売るとポイントになる"}
             </span>
           </p>
         )}
@@ -2503,7 +2501,7 @@ function CatchCard({
         ) : swapOpen ? (
           <div className="mt-4">
             <p className="text-sm font-bold text-[#f2ead8]">
-              どの虫と入れ替えますか？
+              どれと入れ替える？
             </p>
             <ul className="mt-2 space-y-2">
               {cage.map((item) => {
