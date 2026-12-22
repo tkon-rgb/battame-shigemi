@@ -22,7 +22,7 @@ import {
   type Species,
   type SpeciesId,
 } from "./species";
-import type { CageItem } from "./save";
+import type { CageItem, EatenNotice } from "./save";
 import {
   TOOL_DEFS,
   TOOL_ORDER,
@@ -31,7 +31,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.3.1";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -81,6 +81,12 @@ export function App() {
   const [catchBanner, setCatchBanner] = useState(false);
   const [shopOpen, setShopOpen] = useState(false);
   const [cageOpen, setCageOpen] = useState(false);
+  // Cage-mates eaten since the panel was last opened, shown once
+  // inside the panel. Nothing hints at them before it opens.
+  const [eatenNotices, setEatenNotices] = useState<EatenNotice[]>([]);
+  const [catchActionError, setCatchActionError] = useState<string | null>(
+    null,
+  );
   const [homeAvailable, setHomeAvailable] = useState(false);
   const [soldResult, setSoldResult] = useState<{
     sold: { speciesId: SpeciesId; count: number; points: number }[];
@@ -176,11 +182,18 @@ export function App() {
   });
   const cage: CageItem[] = cageQuery.data?.cage ?? [];
   const cageCapacity = cageQuery.data?.capacity ?? 5;
-  useEffect(() => {
-    gameRef.current?.setCageFull(cage.length >= cageCapacity);
-  }, [cage.length, cageCapacity]);
   const releaseMutation = useMutation({
     mutationFn: (captureId: number) => api.releaseCageItem({ captureId }),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["cage"], {
+        cage: result.cage,
+        capacity: cageCapacity,
+      });
+    },
+  });
+  const addToCageMutation = useMutation({
+    mutationFn: (args: { item: CageItem; replaceCaptureId?: number }) =>
+      api.addToCage(args),
     onSuccess: (result) => {
       queryClient.setQueryData(["cage"], {
         cage: result.cage,
@@ -277,12 +290,12 @@ export function App() {
         habitat: result.habitat,
         gameTime: result.gameTime,
       }),
-    onSuccess: (result) => {
+    onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: ["captures"] });
-      queryClient.setQueryData(["cage"], {
-        cage: result.cage,
-        capacity: 5,
-      });
+      // The visible cage count is deliberately not refreshed here:
+      // a cage-mate eaten in the meantime is only reported when
+      // the cage panel opens. The card reads the current cage
+      // from this result for its full/swap decision.
     },
   });
   const recordMutateRef = useRef(recordMutation.mutate);
@@ -312,6 +325,7 @@ export function App() {
                 c.speciesId === result.speciesId && c.morph === result.morph,
             ),
         });
+        setCatchActionError(null);
         setCatchResult(result);
         // The world pauses for the card, but the surrounding
         // insects keep singing quietly while it is read.
@@ -334,12 +348,11 @@ export function App() {
       onStoneAvailable: (available) => setStoneAvailable(available),
       onHomeAvailable: (available) => setHomeAvailable(available),
       onCageTick: () => {
-        // Cage predation is silent by design: sync only the
-        // fullness the game needs, never the visible count. The
-        // cage list itself refreshes when the panel is opened.
-        void api.tickCagePredation({}).then((result) => {
-          gameRef.current?.setCageFull(result.cage.length >= 5);
-        });
+        // Cage predation gives no advance warning and no badge:
+        // the loss is recorded in the save and reported when the
+        // cage panel is next opened. The visible count is not
+        // refreshed here either.
+        void api.tickCagePredation({});
       },
       onDebugInfo: (info) => setDebugInfo(info),
       onLookMode: (looking) => setLookMode(looking),
@@ -357,9 +370,6 @@ export function App() {
     // otherwise the title shows a bare hand while the save says
     // otherwise, and the catch reach would be the hand's.
     if (walletRef.current) game.setTool(walletRef.current.equippedTool);
-    void api.getCage({}).then((result) => {
-      game.setCageFull(result.cage.length >= result.capacity);
-    });
     return () => {
       game.dispose();
       gameRef.current = null;
@@ -601,8 +611,11 @@ export function App() {
   };
 
   const openCage = () => {
-    // Refresh on open: this is where a cage-mate gone missing
-    // is noticed, with no announcement anywhere else.
+    // Refresh on open, and collect any eaten cage-mates to report
+    // inside the panel — the first and only place they surface.
+    void api.consumeEatenNotices({}).then((result) => {
+      setEatenNotices(result.eaten);
+    });
     void queryClient.invalidateQueries({ queryKey: ["cage"] });
     setSoldResult(null);
     setCageOpen(true);
@@ -611,6 +624,7 @@ export function App() {
   const closeCage = () => {
     setCageOpen(false);
     setSoldResult(null);
+    setEatenNotices([]);
     if (!catchResult) gameRef.current?.setPaused(false);
   };
 
@@ -645,7 +659,13 @@ export function App() {
     setPlayingClip(id);
   };
 
-  const closeCatch = async () => {
+  // The catch card's two choices: keep the insect in the cage
+  // (swapping out a chosen cage-mate when full), or release it —
+  // the zukan record stays either way, points only come from
+  // selling what is in the cage.
+  const closeCatch = async (
+    choice: "keep" | "release" | { replaceCaptureId: number },
+  ) => {
     if (!catchResult) return;
     stopClipRef.current?.();
     stopClipRef.current = null;
@@ -658,8 +678,28 @@ export function App() {
       } catch {
         return; // error stays on the card for another retry
       }
+      return; // record is in; the keep/release choice comes next
+    }
+    if (choice !== "release") {
+      const item = recordMutation.data?.cageItem;
+      if (!item) return;
+      try {
+        await addToCageMutation.mutateAsync({
+          item,
+          replaceCaptureId:
+            choice === "keep" ? undefined : choice.replaceCaptureId,
+        });
+      } catch (error) {
+        setCatchActionError(
+          error instanceof Error
+            ? error.message
+            : "かごに入れられませんでした。もう一度試してください。",
+        );
+        return;
+      }
     }
     setCatchResult(null);
+    setCatchActionError(null);
     recordMutation.reset();
     gameRef.current?.setPaused(false);
   };
@@ -1061,7 +1101,7 @@ export function App() {
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-[#d8d2c0]">
                 里山を歩いて、本物の鳴き声を頼りにバッタ目とセミを探します。声の左右と大きさで方向と距離を絞り、そっと近づいて捕りましょう。近づきすぎると鳴き止みます。
-                最初は素手。捕まえた虫は虫かご（5匹まで）に入り、家の玄関で売るとポイントになります。そのポイントで網、さらに長網を買えます。
+                最初は素手。捕まえた虫は虫かご（5匹まで）に入れるか逃がすか選べて、家の玄関で売るとポイントになります。そのポイントで網、さらに長網を買えます。
               </p>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1083,7 +1123,8 @@ export function App() {
                 道具とポイント
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・捕まえた虫は虫かごに入ります（5匹まで）。満杯になったら家に帰って、玄関で売りましょう</li>
+                <li>・捕まえたら「カゴに入れる」か「逃がす」を選びます（かごは5匹まで）。満杯のときは、中の虫と入れ替えられます</li>
+                <li>・カゴの中は時々見ましょう。家の玄関で売るとポイントになります</li>
                 <li>・売値は初記録の種が高く、新しい型も高めです。同じ種の2匹目以降は安くなります</li>
                 <li>・右下の「道具」から、網（{TOOL_DEFS.net.price}ポイント）→長網（{TOOL_DEFS.longnet.price}ポイント）の順に買えます</li>
                 <li>・長網は高いところに届く代わりに振りが遅く、近すぎる虫は捕れません。少し下がって振りましょう</li>
@@ -1107,7 +1148,7 @@ export function App() {
                 図鑑
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
-                <li>・捕れたら自動で図鑑に記録され、虫かごに入ります（全{SPECIES.length}種）</li>
+                <li>・捕れたら自動で図鑑に記録されます。逃がしても記録は残ります（全{SPECIES.length}種）</li>
                 <li>・緑色型・褐色型や、まれな長翅型・黒化型がいます。図鑑の写真は左右スワイプで型を切り替えられます</li>
               </ul>
               <div className="mb-6 mt-8">
@@ -1459,8 +1500,8 @@ export function App() {
         )}
 
         {/* Cage: contents, release, and selling at the doorstep.
-            A cage-mate eaten by a carnivore is simply missing
-            here — nothing announces it anywhere. */}
+            A cage-mate eaten by a carnivore is reported here on
+            open — nothing hints at it anywhere before that. */}
         {cageOpen && (
           <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#0d1226]/60 landscape:items-center">
             <div
@@ -1485,6 +1526,29 @@ export function App() {
                   閉じる
                 </button>
               </div>
+              {eatenNotices.length > 0 && (
+                <div className="mt-4 rounded-2xl border border-[#c94f38]/60 bg-[#c94f38]/14 px-4 py-3">
+                  {[...new Set(eatenNotices.map((n) => n.speciesId))].map(
+                    (speciesId) => {
+                      const count = eatenNotices.filter(
+                        (n) => n.speciesId === speciesId,
+                      ).length;
+                      return (
+                        <p
+                          key={speciesId}
+                          className="text-sm font-bold text-[#ffb59a]"
+                        >
+                          {SPECIES_BY_ID[speciesId].name}
+                          {count > 1 ? `${count}匹` : ""}が食べられていた
+                        </p>
+                      );
+                    },
+                  )}
+                  <p className="mt-1 text-xs text-[#d8d2c0]">
+                    かごの中で食われてしまったようです。図鑑の記録は残っています。
+                  </p>
+                </div>
+              )}
               {soldResult ? (
                 <div className="mt-4">
                   <p className="text-sm font-bold text-[#cfe3b4]">
@@ -1520,7 +1584,7 @@ export function App() {
                 </div>
               ) : cage.length === 0 ? (
                 <p className="mt-4 text-sm leading-relaxed text-[#d8d2c0]">
-                  かごは空っぽです。捕まえた虫はここに入ります。家の玄関で売るとポイントになります。
+                  かごは空っぽです。捕まえた虫を「カゴに入れる」とここに入り、家の玄関で売るとポイントになります。
                 </p>
               ) : (
                 <>
@@ -1616,15 +1680,18 @@ export function App() {
             isNew={catchNovelty.isNew}
             isNewMorph={catchNovelty.isNewMorph}
             points={recordMutation.data?.points ?? null}
-            saving={recordMutation.isPending}
+            cage={recordMutation.data?.cage ?? cage}
+            cageCapacity={cageCapacity}
+            saving={recordMutation.isPending || addToCageMutation.isPending}
+            recordFailed={recordMutation.isError}
             error={
               recordMutation.isError
                 ? "図鑑への記録に失敗しました。もう一度試してください。"
-                : null
+                : catchActionError
             }
             playingClip={playingClip === catchResult.speciesId}
             onPlayClip={() => playClip(catchResult.speciesId)}
-            onClose={() => void closeCatch()}
+            onChoose={(choice) => void closeCatch(choice)}
           />
         )}
 
@@ -2182,11 +2249,14 @@ function CatchCard({
   isNew,
   isNewMorph,
   points,
+  cage,
+  cageCapacity,
   saving,
+  recordFailed,
   error,
   playingClip,
   onPlayClip,
-  onClose,
+  onChoose,
 }: {
   result: CatchResult;
   isNew: boolean;
@@ -2197,14 +2267,24 @@ function CatchCard({
     isNewMorph: boolean;
     isRareMorph: boolean;
   } | null;
+  /** Cage as it stands now, for the full/swap decision. */
+  cage: CageItem[];
+  cageCapacity: number;
   saving: boolean;
+  recordFailed: boolean;
   error: string | null;
   playingClip: boolean;
   onPlayClip: () => void;
-  onClose: () => void;
+  onChoose: (
+    choice: "keep" | "release" | { replaceCaptureId: number },
+  ) => void;
 }) {
   const species = SPECIES_BY_ID[result.speciesId];
   const morph = morphDef(species, result.morph);
+  const cageFull = cage.length >= cageCapacity;
+  // Full cage: 入れ替える opens the list of cage-mates to release
+  // in exchange, inside the card.
+  const [swapOpen, setSwapOpen] = useState(false);
   return (
     <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#141a33]/55 p-4 pb-6">
       <div className="catch-card-in catch-card max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-[#1e2747]/97 p-5 shadow-2xl landscape:max-w-lg landscape:p-4">
@@ -2287,8 +2367,7 @@ function CatchCard({
         </dl>
         {points && (
           <p className="mt-3 rounded-xl bg-[#ffb84d]/14 px-3 py-2 text-sm text-[#f2ead8]">
-            かごに入れた。
-            <span className="ml-1 font-bold text-[#ffb84d]">
+            <span className="font-bold text-[#ffb84d]">
               売値{points.sellPoints}ポイント
             </span>
             {points.isNewSpecies ? (
@@ -2301,7 +2380,9 @@ function CatchCard({
               </span>
             ) : null}
             <span className="mt-0.5 block text-xs text-[#b9b4a4]">
-              家の玄関で売るとポイントになります
+              {cageFull
+                ? `かごがいっぱいです（${cage.length}/${cageCapacity}匹）。逃がすか、中の虫と入れ替えましょう`
+                : "カゴに入れて家の玄関で売るとポイントになります。逃がすと図鑑の記録だけ残ります"}
             </span>
           </p>
         )}
@@ -2329,15 +2410,113 @@ function CatchCard({
           </p>
         )}
         {error && <p className="mt-2 text-sm text-[#ff9a7a]">{error}</p>}
-        <button
-          type="button"
-          aria-label={error ? "図鑑に記録し直して閉じる" : "かごに入れて閉じる"}
-          disabled={saving}
-          onClick={onClose}
-          className="mt-4 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
-        >
-          {saving ? "記録中…" : error ? "もう一度記録する" : "かごに入れて閉じる"}
-        </button>
+        {recordFailed ? (
+          <button
+            type="button"
+            aria-label="図鑑に記録し直す"
+            disabled={saving}
+            onClick={() => onChoose("release")}
+            className="mt-4 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
+          >
+            {saving ? "記録中…" : "もう一度記録する"}
+          </button>
+        ) : swapOpen ? (
+          <div className="mt-4">
+            <p className="text-sm font-bold text-[#f2ead8]">
+              どの虫と入れ替えますか？
+            </p>
+            <ul className="mt-2 space-y-2">
+              {cage.map((item) => {
+                const sp = SPECIES_BY_ID[item.speciesId];
+                const itemMorph = morphDef(sp, item.morph);
+                return (
+                  <li
+                    key={item.captureId}
+                    className="flex items-center gap-3 rounded-2xl border border-[#3d4a78] bg-[#141a33]/70 p-3"
+                  >
+                    <img
+                      src={itemMorph?.photoUrl ?? sp.photoUrl}
+                      alt=""
+                      aria-hidden
+                      className="h-11 w-11 shrink-0 rounded-lg object-cover"
+                      draggable={false}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p
+                        className="truncate text-sm font-bold"
+                        style={{ fontFamily: SERIF }}
+                      >
+                        {sp.name}
+                        {itemMorph && (
+                          <span className="ml-1.5 text-xs font-medium text-[#cfe3b4]">
+                            {itemMorph.label}
+                          </span>
+                        )}
+                        {item.isNewSpecies && (
+                          <span className="ml-1.5 rounded-full bg-[#ffb84d] px-1.5 py-0.5 text-[10px] font-bold text-[#2a1e08]">
+                            初記録
+                          </span>
+                        )}
+                      </p>
+                      <p className="text-xs text-[#b9b4a4]">
+                        {item.sex === "male" ? "雄" : "雌"}・
+                        {item.sizeMm.toFixed(1)}mm・売値
+                        <span className="font-bold tabular-nums text-[#ffb84d]">
+                          {item.sellPoints}ポイント
+                        </span>
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      aria-label={`${sp.name}を逃がして入れ替える`}
+                      disabled={saving}
+                      onClick={() =>
+                        onChoose({ replaceCaptureId: item.captureId })
+                      }
+                      className="shrink-0 rounded-xl bg-[#ffb84d] px-3 py-2 text-xs font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
+                    >
+                      入れ替える
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+            <button
+              type="button"
+              aria-label="入れ替えをやめる"
+              disabled={saving}
+              onClick={() => setSwapOpen(false)}
+              className="mt-3 w-full rounded-xl bg-[#232a4a] py-3 text-base font-bold text-[#d8d2c0] active:bg-[#2c3460] disabled:opacity-60"
+            >
+              戻る
+            </button>
+          </div>
+        ) : (
+          <div className="mt-4 flex gap-3">
+            <button
+              type="button"
+              aria-label={cageFull ? "入れ替える虫を選ぶ" : "カゴに入れる"}
+              disabled={saving || !points}
+              onClick={() => (cageFull ? setSwapOpen(true) : onChoose("keep"))}
+              className="flex-1 rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
+            >
+              {saving && !points
+                ? "記録中…"
+                : cageFull
+                  ? "入れ替える"
+                  : "カゴに入れる"}
+            </button>
+            <button
+              type="button"
+              aria-label="逃がす"
+              disabled={saving || !points}
+              onClick={() => onChoose("release")}
+              className="flex-1 rounded-xl bg-[#232a4a] py-3 text-base font-bold text-[#d8d2c0] active:bg-[#2c3460] disabled:opacity-60"
+            >
+              逃がす
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );

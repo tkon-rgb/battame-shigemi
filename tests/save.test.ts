@@ -15,7 +15,7 @@ function memoryStorage(): SaveStorage & { data: Map<string, string> } {
   };
 }
 
-function catchOne(
+function recordOne(
   store: ReturnType<typeof createSaveStore>,
   speciesId: Parameters<typeof store.recordCapture>[0]["speciesId"],
   sizeMm = 20,
@@ -29,6 +29,18 @@ function catchOne(
     habitat: "茂み",
     gameTime: "20:00",
   });
+}
+
+/** Catch and choose カゴに入れる on the card. */
+function catchOne(
+  store: ReturnType<typeof createSaveStore>,
+  speciesId: Parameters<typeof store.recordCapture>[0]["speciesId"],
+  sizeMm = 20,
+  morph: Parameters<typeof store.recordCapture>[0]["morph"] = null,
+) {
+  const result = recordOne(store, speciesId, sizeMm, morph);
+  const { cage } = store.addToCage({ item: result.cageItem });
+  return { ...result, cage };
 }
 
 describe("static save store", () => {
@@ -103,20 +115,60 @@ describe("static save store", () => {
     expect(tenthSell).toBe(8);
   });
 
-  it("refuses captures when the cage is full and can release items", () => {
+  it("releasing on the card keeps the record but skips the cage", () => {
+    const store = createSaveStore(memoryStorage());
+    const released = recordOne(store, "onbu", 25);
+    // Not in the cage until カゴに入れる is chosen.
+    expect(released.cage).toEqual([]);
+    expect(store.getCage().cage).toEqual([]);
+    // The zukan record stays, and there is nothing to sell.
+    expect(store.listCaptures({ limit: 500 }).captures).toHaveLength(1);
+    expect(store.sellCage().total).toBe(0);
+    // Novelty was judged at capture: the next onbu is a repeat.
+    const next = recordOne(store, "onbu", 25);
+    expect(next.points).toMatchObject({
+      sellPoints: 1,
+      isNewSpecies: false,
+    });
+  });
+
+  it("a full cage still records catches and swaps cage-mates", () => {
     const store = createSaveStore(memoryStorage());
     for (const id of ["emma", "kantan", "mitsukado", "kuma", "shoryo"] as const) {
       catchOne(store, id);
     }
     expect(store.getCage().cage).toHaveLength(5);
-    expect(() => catchOne(store, "onbu")).toThrow("かごがいっぱいです");
-    // The refused catch left no record.
-    expect(store.listCaptures({ limit: 500 }).captures).toHaveLength(5);
 
-    const first = store.getCage().cage[0];
-    const after = store.releaseCageItem({ captureId: first!.captureId });
+    // Catching still works when full; the record is kept.
+    const extra = recordOne(store, "onbu");
+    expect(store.listCaptures({ limit: 500 }).captures).toHaveLength(6);
+    expect(extra.cage).toHaveLength(5);
+
+    // Keeping it without a swap choice is refused.
+    expect(() => store.addToCage({ item: extra.cageItem })).toThrow(
+      "かごがいっぱいです",
+    );
+    // Swapping releases the chosen cage-mate and keeps the new one.
+    const first = store.getCage().cage[0]!;
+    const swapped = store.addToCage({
+      item: extra.cageItem,
+      replaceCaptureId: first.captureId,
+    });
+    expect(swapped.cage).toHaveLength(5);
+    expect(swapped.cage.map((c) => c.speciesId)).toEqual([
+      "kantan",
+      "mitsukado",
+      "kuma",
+      "shoryo",
+      "onbu",
+    ]);
+    // Adding the same insect twice does not duplicate it.
+    expect(store.addToCage({ item: extra.cageItem }).cage).toHaveLength(5);
+
+    const after = store.releaseCageItem({
+      captureId: extra.cageItem.captureId,
+    });
     expect(after.cage).toHaveLength(4);
-    expect(() => catchOne(store, "onbu")).not.toThrow();
   });
 
   it("a carnivore sometimes eats a smaller cage-mate, silently", () => {
@@ -135,6 +187,11 @@ describe("static save store", () => {
     ]);
     // The capture record itself stays in the zukan.
     expect(store.listCaptures({ limit: 500 }).captures).toHaveLength(3);
+    // The loss is reported once, when the cage panel opens.
+    expect(store.consumeEatenNotices().eaten).toEqual([
+      { captureId: 2, speciesId: "onbu" },
+    ]);
+    expect(store.consumeEatenNotices().eaten).toEqual([]);
 
     // A failed roll eats nothing.
     const store2 = createSaveStore(memoryStorage());
@@ -151,6 +208,27 @@ describe("static save store", () => {
     expect(
       store3.tickCagePredation({ random: () => 0 }).cage,
     ).toHaveLength(2);
+    expect(store3.consumeEatenNotices().eaten).toEqual([]);
+  });
+
+  it("keeps unreported eaten notices across a reload", () => {
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    catchOne(store, "kirigirisu", 35);
+    catchOne(store, "onbu", 25);
+    catchOne(store, "onbu", 24);
+    store.tickCagePredation({ random: () => 0 });
+    store.tickCagePredation({ random: () => 0 });
+    expect(store.getCage().cage.map((c) => c.speciesId)).toEqual([
+      "kirigirisu",
+    ]);
+    // Both losses wait in the save until the panel opens.
+    const reloaded = createSaveStore(storage);
+    expect(reloaded.consumeEatenNotices().eaten.map((n) => n.speciesId)).toEqual([
+      "onbu",
+      "onbu",
+    ]);
+    expect(createSaveStore(storage).consumeEatenNotices().eaten).toEqual([]);
   });
 
   it("buys and equips tools at the new prices", () => {

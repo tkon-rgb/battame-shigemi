@@ -67,9 +67,18 @@ export interface CageItem {
 
 export const CAGE_CAPACITY = 5;
 
+/** A cage-mate that was eaten, kept until the player next opens
+ *  the cage panel, where it is shown once and then cleared.
+ *  Nothing surfaces it before that (no badge, no warning). */
+export interface EatenNotice {
+  captureId: number;
+  speciesId: SpeciesId;
+}
+
 /** Tettigoniidae in the cage eat smaller cage-mates over time.
- *  No warning is shown anywhere; the player notices on opening
- *  the cage (2026-12-22 design decision). */
+ *  No warning is shown beforehand; the loss is reported when
+ *  the cage panel is next opened (2026-12-22 design decision,
+ *  display added the same night). */
 const CARNIVORE_IDS: ReadonlySet<string> = new Set([
   "kirigirisu",
   "himegisu",
@@ -104,6 +113,9 @@ interface StoredSave {
   nextCaptureId: number;
   /** Cage contents; absent in pre-v0.3.0 saves. */
   cage: CageItem[];
+  /** Eaten cage-mates not yet shown in the cage panel;
+   *  absent in pre-v0.3.1 saves. */
+  eaten: EatenNotice[];
 }
 
 /** The slice of the Web Storage API this module needs (testable). */
@@ -121,6 +133,7 @@ function freshSave(): StoredSave {
     dayOfYear: null,
     nextCaptureId: 1,
     cage: [],
+    eaten: [],
   };
 }
 
@@ -166,6 +179,12 @@ function isCageItem(value: unknown): value is CageItem {
   );
 }
 
+function isEatenNotice(value: unknown): value is EatenNotice {
+  if (typeof value !== "object" || value === null) return false;
+  const c = value as Record<string, unknown>;
+  return typeof c.captureId === "number" && typeof c.speciesId === "string";
+}
+
 /** Parse a stored save, tolerating missing or damaged fields. */
 function parseSave(raw: string | null): StoredSave {
   if (!raw) return freshSave();
@@ -200,7 +219,18 @@ function parseSave(raw: string | null): StoredSave {
     const cage = Array.isArray(parsed.cage)
       ? parsed.cage.filter(isCageItem).slice(0, CAGE_CAPACITY)
       : [];
-    return { version: 1, captures, wallet, dayOfYear, nextCaptureId, cage };
+    const eaten = Array.isArray(parsed.eaten)
+      ? parsed.eaten.filter(isEatenNotice)
+      : [];
+    return {
+      version: 1,
+      captures,
+      wallet,
+      dayOfYear,
+      nextCaptureId,
+      cage,
+      eaten,
+    };
   } catch {
     // A damaged entry cannot be recovered; start fresh rather than
     // leaving the game unplayable. The next write replaces it.
@@ -226,7 +256,11 @@ export interface SaveStore {
     gameTime: string;
   }): {
     capture: Capture;
+    /** Current cage, unchanged: the catch only enters it if the
+     *  player chooses カゴに入れる on the catch card. */
     cage: CageItem[];
+    /** The would-be cage item, price fixed at capture time. */
+    cageItem: CageItem;
     points: {
       /** Fixed at capture; paid when the cage is sold at home. */
       sellPoints: number;
@@ -236,6 +270,16 @@ export interface SaveStore {
     };
   };
   getCage(): { cage: CageItem[]; capacity: number };
+  /** Put a caught insect into the cage. When the cage is full,
+   *  replaceCaptureId names the cage-mate to release in exchange;
+   *  without it a full cage throws. */
+  addToCage(args: {
+    item: CageItem;
+    replaceCaptureId?: number;
+  }): { cage: CageItem[] };
+  /** Eaten cage-mates since the panel was last opened; reading
+   *  clears them, so each loss is shown exactly once. */
+  consumeEatenNotices(): { eaten: EatenNotice[] };
   releaseCageItem(args: { captureId: number }): { cage: CageItem[] };
   sellCage(): {
     sold: { speciesId: SpeciesId; count: number; points: number }[];
@@ -244,7 +288,8 @@ export interface SaveStore {
     cage: CageItem[];
   };
   /** One predation roll inside the cage. Returns the cage as it
-   *  now stands; the caller must not surface the loss. */
+   *  now stands; the caller must not surface the loss — it is
+   *  recorded and shown when the cage panel is next opened. */
   tickCagePredation(args?: { random?: () => number }): { cage: CageItem[] };
   listCaptures(args: { limit: number }): { captures: Capture[] };
   getWallet(): { wallet: Wallet };
@@ -302,9 +347,6 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     recordCapture(args) {
       const save = load();
       ensureWallet(save);
-      if (save.cage.length >= CAGE_CAPACITY) {
-        throw new Error("かごがいっぱいです。家に帰って売りましょう");
-      }
       // Novelty is judged against the records before this catch,
       // and the sale price is fixed now even though points are
       // only paid when the cage is sold at home.
@@ -341,7 +383,10 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       };
       save.nextCaptureId += 1;
       save.captures.push(capture);
-      save.cage.push({
+      // The record is kept either way; the insect itself only
+      // enters the cage if the player picks カゴに入れる (or
+      // 入れ替える when full) on the catch card.
+      const cageItem: CageItem = {
         captureId: capture.id,
         speciesId: args.speciesId,
         sizeMm: args.sizeMm,
@@ -351,17 +396,54 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         isNewSpecies,
         isNewMorph,
         isRareMorph,
-      });
+      };
       persist(save);
       return {
         capture,
         cage: [...save.cage],
+        cageItem,
         points: { sellPoints, isNewSpecies, isNewMorph, isRareMorph },
       };
     },
 
     getCage() {
       return { cage: [...load().cage], capacity: CAGE_CAPACITY };
+    },
+
+    addToCage(args) {
+      const save = load();
+      if (!isCageItem(args.item)) {
+        throw new Error("かごに入れられませんでした");
+      }
+      if (save.cage.some((c) => c.captureId === args.item.captureId)) {
+        return { cage: [...save.cage] };
+      }
+      if (save.cage.length >= CAGE_CAPACITY) {
+        const replaced = save.cage.some(
+          (c) => c.captureId === args.replaceCaptureId,
+        );
+        if (!replaced) {
+          throw new Error(
+            "かごがいっぱいです。入れ替える虫を選んでください",
+          );
+        }
+        save.cage = save.cage.filter(
+          (c) => c.captureId !== args.replaceCaptureId,
+        );
+      }
+      save.cage.push({ ...args.item });
+      persist(save);
+      return { cage: [...save.cage] };
+    },
+
+    consumeEatenNotices() {
+      const save = load();
+      const eaten = save.eaten;
+      if (eaten.length > 0) {
+        save.eaten = [];
+        persist(save);
+      }
+      return { eaten };
     },
 
     releaseCageItem(args) {
@@ -424,6 +506,12 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
             save.cage = save.cage.filter(
               (c) => c.captureId !== victim.captureId,
             );
+            // Kept for the next time the cage panel opens;
+            // nothing announces it before then.
+            save.eaten.push({
+              captureId: victim.captureId,
+              speciesId: victim.speciesId,
+            });
             persist(save);
           }
         }

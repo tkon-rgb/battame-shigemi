@@ -679,8 +679,6 @@ export class Game {
   private shakeAvailable = false;
   private stoneAvailable = false;
   private homeAvailable = false;
-  /** Cage fullness from the save; a full cage cannot take more. */
-  private cageFull = false;
   private cageTickAccumMin = 0;
   /** Tree currently shaking after a 木を揺らす tap. */
   private treeShake: { tree: ShakeableTree; t: number } | null = null;
@@ -1377,11 +1375,6 @@ export class Game {
         (this.leafLife / this.leafMaxLife) * 0.95,
       );
     }
-  }
-
-  /** Cage fullness from the save layer. */
-  setCageFull(full: boolean): void {
-    this.cageFull = full;
   }
 
   /** Carry a different tool (from the save / shop). */
@@ -2280,14 +2273,9 @@ export class Game {
     // A visible insect the long net overshot by being too close,
     // for the step-back hint when the swing catches nothing.
     let tooClose = false;
-    if (this.cageFull) {
-      this.announceRepeat(
-        "cage-full",
-        "かごがいっぱいだ。家に帰って売ろう",
-        8000,
-      );
-    }
-    for (const insect of this.cageFull ? [] : this.insects) {
+    // A full cage no longer blocks catching: the catch card
+    // offers 逃がす or 入れ替える instead.
+    for (const insect of this.insects) {
       // A grasshopper still hidden in the grass can't be scooped blind;
       // the swing flushes it instead (below).
       if (

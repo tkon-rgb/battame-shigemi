@@ -16,6 +16,10 @@ export const api = {
   listCaptures: async (args: Parameters<SaveStore["listCaptures"]>[0]) =>
     store.listCaptures(args),
   getCage: async (_args: Record<string, never>) => store.getCage(),
+  addToCage: async (args: Parameters<SaveStore["addToCage"]>[0]) =>
+    store.addToCage(args),
+  consumeEatenNotices: async (_args: Record<string, never>) =>
+    store.consumeEatenNotices(),
   releaseCageItem: async (
     args: Parameters<SaveStore["releaseCageItem"]>[0],
   ) => store.releaseCageItem(args),
