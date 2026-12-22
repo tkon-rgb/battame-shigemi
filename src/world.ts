@@ -90,6 +90,29 @@ export function isWetArea(x: number, z: number): boolean {
     (a) => x > a.x0 && x < a.x1 && z > a.z0 && z < a.z1,
   );
 }
+
+/**
+ * Wet habitat a waterside / paddy species may flee to (v0.6.1):
+ * the paddy plots including their levees, and the damp west /
+ * south bank strips their anchors draw from. Fleeing must stay
+ * inside this ground — a コバネイナゴ that hops out onto dry
+ * land can be caught bare-handed from the path, which erases
+ * the boots' point. Landing on a levee or bank edge within net
+ * reach from dry ground is still fine; leaving the wet habitat
+ * altogether is what this fences off.
+ */
+export function isWetHabitat(zone: HabitatZone, x: number, z: number): boolean {
+  if (zone === "paddy") {
+    return x >= -19.4 && x <= -6.6 && z >= 26.5 && z <= 32.5;
+  }
+  if (zone === "waterside") {
+    return (
+      (x >= -21.6 && x <= -18.4 && z >= -13 && z <= 17) || // west bank
+      (x >= -17 && x <= 11 && z >= 32.4 && z <= 34) // south bank
+    );
+  }
+  return false;
+}
 const GROUND = { x0: -24.2, x1: 26.6, z0: -35.8, z1: 36.6 };
 
 /**

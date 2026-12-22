@@ -14,6 +14,7 @@ import {
 HOUSE,
 PLAY,
 isInHouse,
+isWetHabitat,
 WET_AREAS,
 bagRadiusAt,
 bagSpineAt,
@@ -95,6 +96,10 @@ export interface GameEvents {
   /** The season wrapped past Nov 10 at midnight (all-nighter):
    *  orders arrive as on a Friday delivery. */
   onSeasonWrap: () => void;
+  /** Time reached a Friday without sleeping: the debug 翌週へ
+   *  skip, or the clock rolling past Thursday midnight. Pending
+   *  net-shop orders arrive (box + 「届いた」 notice). */
+  onFridayDelivery: () => void;
   /**
    * The contextual action to offer above the catch button:
    * entering the house wins over tree/stone outdoors; indoors the
@@ -1299,6 +1304,9 @@ export class Game {
     this.emitClock(true);
     this.events.onDate(next, dateLabel(next), true, this.weekday);
     this.announceMonthChange(before, next);
+    // A week has passed, so anything ordered last week is due:
+    // deliver it here (debug skip) just as a Friday wake-up does.
+    this.events.onFridayDelivery();
   }
 
   /**
@@ -2002,6 +2010,9 @@ export class Game {
     this.reconcilePopulation();
     this.events.onDate(next, dateLabel(next), true, this.weekday);
     this.announceMonthChange(before, next);
+    // Rolling into Friday awake (debug time skip, or an
+    // all-nighter through the workdays): orders come due.
+    if (this.weekday === 0) this.events.onFridayDelivery();
   }
 
   /**
@@ -3214,11 +3225,75 @@ export class Game {
       insect.fleeSurfaceY = destGround + 0.04;
       insect.treeIndex = null;
     };
-    if (override) {
-      // Dusk/dawn habitat move: hop to the given plant/habitat anchor.
-      dest.set(override.anchor.x, override.anchor.y, override.anchor.z);
-      insect.fleeSurfaceY = override.anchor.y;
+    // Wet-habitat species （コバネイナゴ in the paddy, the
+    // waterside singers on the banks) must land back in their
+    // wet ground: the plain hopAway fallback used to drop them
+    // on dry land where they could be caught without boots,
+    // erasing the boots' point (v0.6.1). Their flee destination
+    // is always a habitat anchor inside isWetHabitat — levee and
+    // bank-edge landings within net reach stay possible.
+    const wetZone =
+      insect.species.zone === "paddy" ||
+      insect.species.zone === "waterside";
+    const inWet = (a: Anchor) =>
+      isWetHabitat(insect.species.zone, a.x, a.z);
+    const wetAnchor = (
+      draw: () => Anchor,
+      minDist: number,
+      maxDist: number,
+      accept?: (a: Anchor) => boolean,
+    ): Anchor => {
+      const near = nearbyAnchor(
+        draw,
+        minDist,
+        maxDist,
+        (a) => inWet(a) && (accept?.(a) ?? true),
+      );
+      if (near) return near;
+      // No anchor fit the distance band: keep drawing until one
+      // lands in the wet habitat at any believable distance,
+      // preferring the nearest such, rather than hopping out.
+      let best: Anchor | null = null;
+      let bestDist = Infinity;
+      for (let i = 0; i < 200; i++) {
+        const anchor = draw();
+        if (!inWet(anchor) || !(accept?.(anchor) ?? true)) continue;
+        const d = Math.hypot(
+          anchor.x - insect.pos.x,
+          anchor.z - insect.pos.z,
+        );
+        if (d >= 0.8 && d < bestDist) {
+          best = anchor;
+          bestDist = d;
+        }
+      }
+      // Habitat anchors are drawn from the wet ground itself, so
+      // best is set in practice; the current spot is the last
+      // resort and is wet ground for these species.
+      return (
+        best ?? {
+          x: insect.pos.x,
+          y: insect.pos.y,
+          z: insect.pos.z,
+        }
+      );
+    };
+    const landOn = (anchor: Anchor) => {
+      dest.set(anchor.x, anchor.y, anchor.z);
+      insect.fleeSurfaceY = anchor.y;
       insect.treeIndex = null;
+    };
+    if (override) {
+      // Dusk/dawn habitat move: hop to the given plant/habitat
+      // anchor — wet-habitat species stay in their wet ground
+      // even here.
+      if (wetZone && !inWet(override.anchor)) {
+        landOn(wetAnchor(() => anchorFor(insect.species), 0.8, 6));
+      } else {
+        dest.set(override.anchor.x, override.anchor.y, override.anchor.z);
+        insect.fleeSurfaceY = override.anchor.y;
+        insect.treeIndex = null;
+      }
     } else if (esc && insect.nightRest) {
       // Flushed from its night resting plant: hop to another plant
       // nearby and settle again. The landing keeps clear of the
@@ -3227,50 +3302,74 @@ export class Game {
       // scattering, whose destinations count — so a flushed group
       // spreads over separate plants instead of re-forming the
       // same cluster one plant over.
-      const anchor = nearbyAnchor(
-        () => nightAnchorFor(insect.species),
-        1.8,
-        6,
-        (a) =>
-          Math.hypot(a.x - this.playerPos.x, a.z - this.playerPos.z) >=
-            2.1 &&
-          !this.insects.some((other) => {
-            if (
-              other === insect ||
-              !other.species.escape ||
-              !other.nightRest ||
-              other.state === "gone" ||
-              other.state === "caught"
-            )
-              return false;
-            const p = other.state === "fleeing" ? other.fleeTo : other.pos;
-            return Math.hypot(p.x - a.x, p.z - a.z) < 1.25;
-          }),
-      );
-      if (anchor) {
-        dest.set(anchor.x, anchor.y, anchor.z);
-        insect.fleeSurfaceY = anchor.y;
-        insect.treeIndex = null;
+      const clearOfOthers = (a: Anchor) =>
+        Math.hypot(a.x - this.playerPos.x, a.z - this.playerPos.z) >=
+          2.1 &&
+        !this.insects.some((other) => {
+          if (
+            other === insect ||
+            !other.species.escape ||
+            !other.nightRest ||
+            other.state === "gone" ||
+            other.state === "caught"
+          )
+            return false;
+          const p = other.state === "fleeing" ? other.fleeTo : other.pos;
+          return Math.hypot(p.x - a.x, p.z - a.z) < 1.25;
+        });
+      if (wetZone) {
+        // コバネイナゴ flushed off the rice stays in the paddy.
+        landOn(
+          wetAnchor(
+            () => nightAnchorFor(insect.species),
+            1.8,
+            6,
+            clearOfOthers,
+          ),
+        );
       } else {
-        hopAway(2, 4);
+        const anchor = nearbyAnchor(
+          () => nightAnchorFor(insect.species),
+          1.8,
+          6,
+          clearOfOthers,
+        );
+        if (anchor) {
+          dest.set(anchor.x, anchor.y, anchor.z);
+          insect.fleeSurfaceY = anchor.y;
+          insect.treeIndex = null;
+        } else {
+          hopAway(2, 4);
+        }
       }
     } else if (esc) {
       // Flush-and-chase: land back in its own habitat at the
       // species' flee distance — トノサマバッタ ten-plus meters
       // down the riverbank, オンブバッタ a short hop to the next
       // leaf. If no habitat anchor fits the distance, a plain hop
-      // away at that distance covers it.
-      const anchor = nearbyAnchor(
-        () => anchorFor(insect.species),
-        Math.max(0.8, esc.fleeMin * 0.8),
-        esc.fleeMax,
-      );
-      if (anchor) {
-        dest.set(anchor.x, anchor.y, anchor.z);
-        insect.fleeSurfaceY = anchor.y;
-        insect.treeIndex = null;
+      // away at that distance covers it — except wet-habitat
+      // species, which never hop out of their wet ground.
+      if (wetZone) {
+        landOn(
+          wetAnchor(
+            () => anchorFor(insect.species),
+            Math.max(0.8, esc.fleeMin * 0.8),
+            esc.fleeMax,
+          ),
+        );
       } else {
-        hopAway(esc.fleeMin, esc.fleeMax);
+        const anchor = nearbyAnchor(
+          () => anchorFor(insect.species),
+          Math.max(0.8, esc.fleeMin * 0.8),
+          esc.fleeMax,
+        );
+        if (anchor) {
+          dest.set(anchor.x, anchor.y, anchor.z);
+          insect.fleeSurfaceY = anchor.y;
+          insect.treeIndex = null;
+        } else {
+          hopAway(esc.fleeMin, esc.fleeMax);
+        }
       }
     } else if (insect.species.zone === "stone") {
       // Bolt to a nearby stone and slip back underneath it.
@@ -3321,13 +3420,20 @@ export class Game {
         (isCicada
           ? nearbyAnchor(() => anchorFor(insect.species), 2.5, 17)
           : null);
-      if (anchor) {
+      if (anchor && (!wetZone || inWet(anchor))) {
         // Land on the new perch's real surface, not nominal height.
         dest.set(anchor.x, anchor.y, anchor.z);
         insect.fleeSurfaceY = anchor.y;
         anchorHeading = anchor.heading ?? null;
         insect.treeIndex = anchor.treeIndex ?? null;
+      } else if (wetZone) {
+        landOn(wetAnchor(() => anchorFor(insect.species), 2.5, 9));
       } else hopAway();
+    } else if (wetZone) {
+      // Low waterside singers （ヒメギス・クサキリ・ウスイロササキリ・
+      // クマコオロギ） used to plain-hop inland; they now land
+      // back on the damp bank.
+      landOn(wetAnchor(() => anchorFor(insect.species), 2.5, 6.2));
     } else {
       hopAway();
     }

@@ -1020,6 +1020,29 @@ describe("static save store", () => {
     });
   });
 
+  it("orders and delivers inside a debug session without saving", () => {
+    const storage = memoryStorage();
+    const store = createSaveStore(storage);
+    store.getWallet();
+    const before = storage.data.get(SAVE_KEY);
+    store.setProgress({ debugMode: true });
+    store.debugAddPoints({ amount: 10000 });
+    // Ordering works in debug (v0.6.1), so the delivery can be
+    // checked with the time skip; it is session-only like the rest.
+    const ordered = store.orderTool({ tool: "net" }).wallet;
+    expect(ordered.orders).toEqual([{ kind: "tool", id: "net" }]);
+    expect(ordered.ownedTools.net).toBe(false);
+    const delivered = store.deliverOrders();
+    expect(delivered.delivered).toEqual(["網"]);
+    expect(delivered.wallet.ownedTools.net).toBe(true);
+    expect(storage.data.get(SAVE_KEY)).toBe(before);
+    store.setProgress({ debugMode: false });
+    const wallet = store.getWallet().wallet;
+    expect(wallet.ownedTools.net).toBe(false);
+    expect(wallet.orders).toEqual([]);
+    expect(wallet.points).toBe(0);
+  });
+
   it("continues a pre-v0.6.0 save as a Friday evening", () => {
     const storage = memoryStorage();
     storage.setItem(

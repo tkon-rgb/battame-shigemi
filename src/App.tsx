@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.6.0";
+const APP_VERSION = "0.6.1";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -447,6 +447,20 @@ export function App() {
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas) return;
+    // Friday delivery outside sleep: the debug 翌週へ skip, the
+    // clock rolling into Friday, and the season wrap all land
+    // here. In a debug session this writes only to the session
+    // overlay, so the delivery is discarded with the session.
+    const deliverPendingOrders = () => {
+      void api.deliverOrders({}).then((result) => {
+        queryClient.setQueryData(["wallet"], { wallet: result.wallet });
+        void queryClient.invalidateQueries({ queryKey: ["cage"] });
+        if (result.delivered.length > 0) {
+          gameRef.current?.showDeliveryBox();
+          setMessage(`届いた：${result.delivered.join("、")}`);
+        }
+      });
+    };
     const game = new Game(canvas, {
       onClock: (label, ph, minutes, wd) => {
         setClock(label);
@@ -507,18 +521,8 @@ export function App() {
         if (save)
           progressMutateRef.current({ dayOfYear: day, weekday: wd });
       },
-      onSeasonWrap: () => {
-        // All-nighter past Nov 10: orders arrive with the new
-        // summer's first Friday, as on a sleep delivery.
-        void api.deliverOrders({}).then((result) => {
-          queryClient.setQueryData(["wallet"], { wallet: result.wallet });
-          void queryClient.invalidateQueries({ queryKey: ["cage"] });
-          if (result.delivered.length > 0) {
-            game.showDeliveryBox();
-            setMessage(`届いた：${result.delivered.join("、")}`);
-          }
-        });
-      },
+      onSeasonWrap: deliverPendingOrders,
+      onFridayDelivery: deliverPendingOrders,
       onContextAction: (action, alt, isIndoor) => {
         setContextAction(action);
         setContextAlt(alt);
@@ -1704,8 +1708,9 @@ export function App() {
 
         {/* 道具 (field) shows only what is owned, for swapping.
             注文 (PC indoors) is the net shop: pay now, delivered
-            next Friday evening. In debug mode the field screen
-            shows everything with free ownership toggles. */}
+            next Friday evening. In debug mode everything shows
+            with free ownership toggles, and ordering still works
+            so the Friday delivery can be checked in-session. */}
         {shopOpen && (
           <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#0d1226]/60 landscape:items-center">
             <div
@@ -1751,7 +1756,7 @@ export function App() {
                     ポイント+10000
                   </button>
                   <p className="mt-1.5 text-xs text-[#d8d2c0]">
-                    各道具のON/OFFは購入なしで切り替えられる。デバッグを切ると元に戻る。
+                    各道具のON/OFFは購入なしで切り替えられる。注文もできて、翌週へ進めると届く。デバッグを切ると元に戻る。
                   </p>
                 </div>
               )}
@@ -1851,7 +1856,7 @@ export function App() {
                           {def.name}に持ち替える
                         </button>
                       )}
-                      {!owned && !pending && orderOpen && !pickerDebug && (
+                      {!owned && !pending && orderOpen && (
                         <button
                           type="button"
                           aria-label={`${def.name}を${def.price}ポイントで注文する`}
@@ -1926,7 +1931,7 @@ export function App() {
                       <p className="mt-1.5 text-sm leading-relaxed text-[#d8d2c0]">
                         {def.description}
                       </p>
-                      {pickerDebug ? (
+                      {pickerDebug && (
                         <button
                           type="button"
                           aria-label={`デバッグで${def.name}の所持を切り替える（現在${owned ? "オン" : "オフ"}）`}
@@ -1942,8 +1947,8 @@ export function App() {
                         >
                           デバッグ：{owned ? "オン" : "オフ"}
                         </button>
-                      ) : (
-                        !owned && !pending && orderOpen && (
+                      )}
+                      {!owned && !pending && orderOpen && (
                           <button
                             type="button"
                             aria-label={`${def.name}を${def.price}ポイントで注文する`}
@@ -1963,7 +1968,6 @@ export function App() {
                                   ? `${def.name}を注文する（${def.price}ポイント）`
                                   : `あと${def.price - (wallet?.points ?? 0)}ポイント`}
                           </button>
-                        )
                       )}
                     </div>
                   );
