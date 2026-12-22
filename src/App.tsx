@@ -31,7 +31,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.3.6";
+const APP_VERSION = "0.3.7";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -79,9 +79,9 @@ export function App() {
   const [phase, setPhase] = useState("夕方");
   const [message, setMessage] = useState<string | null>(null);
   const [catchResult, setCatchResult] = useState<CatchResult | null>(null);
-  // Novelty snapshot taken at the catch moment: the record is saved
-  // automatically, so by the time the card is read the captures list
-  // already contains this catch and "new" would read as false.
+  // Novelty snapshot taken at the catch moment, against the zukan
+  // (recorded captures only): an unrecorded catch of the same
+  // species does not make this one any less new to the zukan.
   const [catchNovelty, setCatchNovelty] = useState({
     isNew: false,
     isNewMorph: false,
@@ -96,8 +96,8 @@ export function App() {
     null,
   );
   const [homeAvailable, setHomeAvailable] = useState(false);
-  const [soldResult, setSoldResult] = useState<{
-    sold: { speciesId: SpeciesId; count: number; points: number }[];
+  const [recordedResult, setRecordedResult] = useState<{
+    recorded: { speciesId: SpeciesId; count: number; points: number }[];
     total: number;
   } | null>(null);
   const [shopError, setShopError] = useState<string | null>(null);
@@ -213,15 +213,17 @@ export function App() {
       });
     },
   });
-  const sellMutation = useMutation({
-    mutationFn: () => api.sellCage({}),
+  const homeRecordMutation = useMutation({
+    mutationFn: () => api.recordCage({}),
     onSuccess: (result) => {
       queryClient.setQueryData(["cage"], {
         cage: result.cage,
         capacity: cageCapacity,
       });
       queryClient.setQueryData(["wallet"], { wallet: result.wallet });
-      setSoldResult({ sold: result.sold, total: result.total });
+      setRecordedResult({ recorded: result.recorded, total: result.total });
+      // Recording at home is what adds zukan entries.
+      void queryClient.invalidateQueries({ queryKey: ["captures"] });
       gameRef.current?.audio.ensureContext();
       gameRef.current?.audio.catchChime();
     },
@@ -371,9 +373,9 @@ export function App() {
         // The world pauses for the card, but the surrounding
         // insects keep singing quietly while it is read.
         game.setPaused(true, { keepVoices: true });
-        // Caught means recorded: save to the zukan right away, no
-        // "record or not" choice on the card. A failure shows on the
-        // card, whose button then retries the save.
+        // Save the catch right away so its record points are fixed;
+        // the zukan entry itself waits until it is recorded at
+        // home. A failure shows on the card, whose button retries.
         recordMutateRef.current(result);
       },
       onMessage: (msg) => {
@@ -676,13 +678,13 @@ export function App() {
       setEatenNotices(result.eaten);
     });
     void queryClient.invalidateQueries({ queryKey: ["cage"] });
-    setSoldResult(null);
+    setRecordedResult(null);
     setCageOpen(true);
     gameRef.current?.setPaused(true);
   };
   const closeCage = () => {
     setCageOpen(false);
-    setSoldResult(null);
+    setRecordedResult(null);
     setEatenNotices([]);
     if (!catchResult) gameRef.current?.setPaused(false);
   };
@@ -719,9 +721,9 @@ export function App() {
   };
 
   // The catch card's two choices: keep the insect in the cage
-  // (swapping out a chosen cage-mate when full), or release it —
-  // the zukan record stays either way, points only come from
-  // selling what is in the cage.
+  // (swapping out a chosen cage-mate when full), or release it.
+  // Only a kept insect recorded at home reaches the zukan and
+  // pays points; a released one leaves neither.
   const closeCatch = async (
     choice: "keep" | "release" | { replaceCaptureId: number },
   ) => {
@@ -1175,7 +1177,7 @@ export function App() {
               </div>
               <p className="mt-2 text-[15px] leading-relaxed text-[#d8d2c0]">
                 鳴き声を頼りに虫を探して捕る。最初は素手。
-                捕まえた虫はかご（5匹まで）へ。家の玄関で売るとポイントになり、網や長網が買える。
+                捕まえた虫はかご（5匹まで）へ。家の玄関で記録すると図鑑に載ってポイントになり、網や長網が買える。
               </p>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
@@ -1199,8 +1201,8 @@ export function App() {
               </h3>
               <ul className="mt-2 space-y-1.5 text-[15px] leading-relaxed text-[#d8d2c0]">
                 <li>・捕まえたら「カゴに入れる」か「逃がす」。満杯なら中の虫と入れ替え</li>
-                <li>・カゴの中は時々見る。家の玄関で売るとポイントになる</li>
-                <li>・初記録の種と新しい型は高く売れる。ボーナスは売れて初めて消費される</li>
+                <li>・カゴの中は時々見る。家の玄関で記録するとポイントになる</li>
+                <li>・初記録の種と新しい型はポイントが高い。ボーナスは記録して初めて消費される</li>
                 <li>・「道具」で網（{TOOL_DEFS.net.price}ポイント）→長網（{TOOL_DEFS.longnet.price}ポイント）の順に買える</li>
                 <li>・長網は高く届くが振りが遅く、近すぎる虫は捕れない</li>
               </ul>
@@ -1361,11 +1363,11 @@ export function App() {
               {homeAvailable && !debugMode && cage.length > 0 && (
                 <button
                   type="button"
-                  aria-label={`かごの中身を売る（${cage.length}匹）`}
+                  aria-label={`かごの中身を家で記録する（${cage.length}匹）`}
                   onClick={openCage}
                   className="catch-banner-pop control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] landscape:py-2"
                 >
-                  家で売る（{cage.length}匹）
+                  家で記録する（{cage.length}匹）
                 </button>
               )}
               {!debugMode && (
@@ -1442,7 +1444,7 @@ export function App() {
           </div>
         )}
 
-        {/* Tool shop: points from captures buy the net, then the
+        {/* Tool shop: points from recording buy the net, then the
             long net. Owned tools can be swapped freely — the long
             net's slow swing makes the plain net worth keeping. */}
         {shopOpen && (
@@ -1472,7 +1474,7 @@ export function App() {
                   {wallet?.points ?? "…"}
                 </span>
                 <span className="ml-2 text-xs text-[#b9b4a4]">
-                  家で売ると貯まる。初記録は高い
+                  家で記録すると貯まる。初記録は高い
                 </span>
               </p>
               {wallet?.justGranted && (
@@ -1577,7 +1579,7 @@ export function App() {
           </div>
         )}
 
-        {/* Cage: contents, release, and selling at the doorstep.
+        {/* Cage: contents, release, and recording at the doorstep.
             A cage-mate eaten by a carnivore is reported here on
             open — nothing hints at it anywhere before that. */}
         {cageOpen && (
@@ -1623,17 +1625,23 @@ export function App() {
                     },
                   )}
                   <p className="mt-1 text-xs text-[#d8d2c0]">
-                    図鑑の記録は残っている。
+                    {eatenNotices.every((n) => caughtSpecies.has(n.speciesId))
+                      ? "図鑑の記録は残っている。"
+                      : eatenNotices.some((n) =>
+                            caughtSpecies.has(n.speciesId),
+                          )
+                        ? "記録済みの種は図鑑に残っている。"
+                        : "図鑑には載らなかった。"}
                   </p>
                 </div>
               )}
-              {soldResult ? (
+              {recordedResult ? (
                 <div className="mt-4">
                   <p className="text-sm font-bold text-[#cfe3b4]">
-                    売りました
+                    記録しました
                   </p>
                   <ul className="mt-2 space-y-1.5 text-sm text-[#d8d2c0]">
-                    {soldResult.sold.map((row) => (
+                    {recordedResult.recorded.map((row) => (
                       <li
                         key={row.speciesId}
                         className="flex items-baseline justify-between gap-3"
@@ -1653,7 +1661,7 @@ export function App() {
                   <p className="mt-3 flex items-baseline justify-between border-t border-[#3d4a78] pt-3 text-base font-bold">
                     合計
                     <span className="tabular-nums text-[#ffb84d]">
-                      +{soldResult.total}ポイント
+                      +{recordedResult.total}ポイント
                     </span>
                   </p>
                   <p className="mt-1 text-right text-xs text-[#b9b4a4]">
@@ -1701,9 +1709,9 @@ export function App() {
                             </p>
                             <p className="text-xs text-[#b9b4a4]">
                               {item.sex === "male" ? "雄" : "雌"}・
-                              {item.sizeMm.toFixed(1)}mm・売値
+                              {item.sizeMm.toFixed(1)}mm・記録
                               <span className="font-bold tabular-nums text-[#ffb84d]">
-                                {item.sellPoints}ポイント
+                                {item.recordPoints}ポイント
                               </span>
                             </p>
                           </div>
@@ -1723,26 +1731,26 @@ export function App() {
                     })}
                   </ul>
                   <p className="mt-3 text-right text-sm text-[#d8d2c0]">
-                    合計売値{" "}
+                    合計記録ポイント{" "}
                     <span className="font-bold tabular-nums text-[#ffb84d]">
-                      {cage.reduce((n, c) => n + c.sellPoints, 0)}ポイント
+                      {cage.reduce((n, c) => n + c.recordPoints, 0)}ポイント
                     </span>
                   </p>
                   {homeAvailable ? (
                     <button
                       type="button"
-                      aria-label="かごの中身を全部売る"
-                      disabled={sellMutation.isPending}
-                      onClick={() => sellMutation.mutate()}
+                      aria-label="かごの中身を全部記録する"
+                      disabled={homeRecordMutation.isPending}
+                      onClick={() => homeRecordMutation.mutate()}
                       className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
                     >
-                      {sellMutation.isPending
-                        ? "売っています…"
-                        : "全部売る"}
+                      {homeRecordMutation.isPending
+                        ? "記録しています…"
+                        : "全部記録する"}
                     </button>
                   ) : (
                     <p className="mt-3 rounded-xl bg-[#232a4a]/70 px-3 py-2 text-center text-sm text-[#d8d2c0]">
-                      玄関で売れる
+                      玄関で記録できる
                     </p>
                   )}
                 </>
@@ -1838,7 +1846,7 @@ export function App() {
                   ? `・型の記録 ${activeOrder.morphCaught}/${activeOrder.morphTotal}`
                   : ""}
                 （全体では全{SPECIES.length}種中 {caughtSpecies.size}{" "}
-                種・捕獲 {captures.length} 回）
+                種・記録 {captures.length} 回）
               </p>
               {(activeOrder?.families ?? []).map((family) => {
                 const familySpecies = SPECIES.filter(
@@ -2340,7 +2348,7 @@ function CatchCard({
   isNew: boolean;
   isNewMorph: boolean;
   points: {
-    sellPoints: number;
+    recordPoints: number;
     isNewSpecies: boolean;
     isNewMorph: boolean;
     isRareMorph: boolean;
@@ -2446,7 +2454,7 @@ function CatchCard({
         {points && (
           <p className="mt-3 rounded-xl bg-[#ffb84d]/14 px-3 py-2 text-sm text-[#f2ead8]">
             <span className="font-bold text-[#ffb84d]">
-              売値{points.sellPoints}ポイント
+              記録{points.recordPoints}ポイント
             </span>
             {points.isNewSpecies ? (
               <span className="ml-1.5 text-xs text-[#d8d2c0]">
@@ -2460,7 +2468,7 @@ function CatchCard({
             <span className="mt-0.5 block text-xs text-[#b9b4a4]">
               {cageFull
                 ? `かごがいっぱい（${cage.length}/${cageCapacity}匹）`
-                : "玄関で売るとポイントになる"}
+                : "玄関で記録するとポイントになる"}
             </span>
           </p>
         )}
@@ -2538,9 +2546,9 @@ function CatchCard({
                       </p>
                       <p className="text-xs text-[#b9b4a4]">
                         {item.sex === "male" ? "雄" : "雌"}・
-                        {item.sizeMm.toFixed(1)}mm・売値
+                        {item.sizeMm.toFixed(1)}mm・記録
                         <span className="font-bold tabular-nums text-[#ffb84d]">
-                          {item.sellPoints}ポイント
+                          {item.recordPoints}ポイント
                         </span>
                       </p>
                     </div>

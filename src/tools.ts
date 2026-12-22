@@ -115,10 +115,10 @@ export function nextTool(owned: ToolId): ToolDef | null {
  * Base points per species, by how scarce / hard to catch it is:
  * abundant and sluggish species are worth little （オンブバッタ 8),
  * the wild-scarce スズムシ・マツムシ and the far-flushing
- * トノサマバッタ the most. Since v0.3.0 points are paid when the
- * cage is sold at home, not on capture, and the multipliers below
+ * トノサマバッタ the most. Points are paid when the cage is
+ * recorded at home, not on capture, and the multipliers below
  * make first records the income: repeats pay almost nothing.
- * A novelty bonus is consumed only when sold; if its carrier is
+ * A novelty bonus is consumed only when recorded; if its carrier is
  * eaten, released or swapped out, the next catch earns it again.
  */
 export const SPECIES_POINTS: Record<string, number> = {
@@ -164,10 +164,10 @@ export const SPECIES_POINTS: Record<string, number> = {
   tsuchi: 24,
 };
 
-/** Sale multiplier for the first record of a species. */
+/** Record multiplier for the first record of a species. */
 export const NEW_SPECIES_MULTIPLIER = 5;
-/** Sale multiplier for a new morph of an already-recorded species. */
+/** Record multiplier for a new morph of an already-recorded species. */
 export const NEW_MORPH_MULTIPLIER = 3;
 /** Sale multiplier for a rare morph （長翅型・黒化型） whose bonus
- *  has not been sold yet. */
+ *  has not been recorded yet. */
 export const RARE_MORPH_MULTIPLIER = 5;

@@ -34,6 +34,10 @@ export interface Capture {
   habitat: string;
   gameTime: string;
   caughtAt: string;
+  /** In the zukan only once recorded at home (v0.3.7). Captures
+   *  from older saves have no flag and count as recorded: they
+   *  entered the zukan at capture time under the old rule. */
+  recorded: boolean;
 }
 
 export interface Wallet {
@@ -53,10 +57,10 @@ interface StoredWallet {
   equippedTool: ToolId;
 }
 
-/** One insect riding in the cage, with its sale price fixed at
+/** One insect riding in the cage, with its record points fixed at
  *  capture time. The novelty flags mark a bonus claim (first
  *  record / new morph / rare morph): the claim is only consumed
- *  when an insect carrying it is actually sold, so an eaten,
+ *  when an insect carrying it is actually recorded at home, so an eaten,
  *  released or swapped-out bonus carrier leaves the bonus for
  *  the next catch of that species / morph (v0.3.2). */
 export interface CageItem {
@@ -65,7 +69,7 @@ export interface CageItem {
   sizeMm: number;
   sex: "male" | "female";
   morph: MorphId | null;
-  sellPoints: number;
+  recordPoints: number;
   isNewSpecies: boolean;
   isNewMorph: boolean;
   isRareMorph: boolean;
@@ -125,13 +129,14 @@ interface StoredSave {
   /** Eaten cage-mates not yet shown in the cage panel;
    *  absent in pre-v0.3.1 saves. */
   eaten: EatenNotice[];
-  /** Species whose first-record bonus has been sold (consumed).
-   *  Absent in pre-v0.3.2 saves; parseSave then derives it from
-   *  the capture records so old bonuses are not paid twice. */
-  soldSpecies: SpeciesId[];
-  /** Morphs whose new/rare-morph bonus has been sold, as
+  /** Species whose first-record bonus has been consumed by
+   *  recording at home. Absent in pre-v0.3.2 saves (where it was
+   *  called soldSpecies); parseSave then derives it from the
+   *  capture records so old bonuses are not paid twice. */
+  bonusSpecies: SpeciesId[];
+  /** Morphs whose new/rare-morph bonus has been consumed, as
    *  `${speciesId}:${morph}` keys. Same migration as above. */
-  soldMorphs: string[];
+  bonusMorphs: string[];
 }
 
 /** The slice of the Web Storage API this module needs (testable). */
@@ -152,8 +157,8 @@ function freshSave(): StoredSave {
     nextCaptureId: 1,
     cage: [],
     eaten: [],
-    soldSpecies: [],
-    soldMorphs: [],
+    bonusSpecies: [],
+    bonusMorphs: [],
   };
 }
 
@@ -177,7 +182,8 @@ function isCapture(value: unknown): value is Capture {
         MORPH_IDS.includes(c.morph as MorphId))) &&
     typeof c.habitat === "string" &&
     typeof c.gameTime === "string" &&
-    typeof c.caughtAt === "string"
+    typeof c.caughtAt === "string" &&
+    (c.recorded === undefined || typeof c.recorded === "boolean")
   );
 }
 
@@ -192,7 +198,8 @@ function isCageItem(value: unknown): value is CageItem {
     (c.morph === null ||
       (typeof c.morph === "string" &&
         MORPH_IDS.includes(c.morph as MorphId))) &&
-    typeof c.sellPoints === "number" &&
+    (typeof c.recordPoints === "number" ||
+      typeof c.sellPoints === "number") &&
     typeof c.isNewSpecies === "boolean" &&
     typeof c.isNewMorph === "boolean" &&
     typeof c.isRareMorph === "boolean"
@@ -221,8 +228,10 @@ function parseSave(raw: string | null): StoredSave {
   if (!raw) return freshSave();
   try {
     const parsed = JSON.parse(raw) as Partial<StoredSave>;
-    const captures = Array.isArray(parsed.captures)
-      ? parsed.captures.filter(isCapture)
+    const captures: Capture[] = Array.isArray(parsed.captures)
+      ? parsed.captures
+          .filter(isCapture)
+          .map((c) => ({ ...c, recorded: c.recorded ?? true }))
       : [];
     const wallet =
       parsed.wallet &&
@@ -254,15 +263,26 @@ function parseSave(raw: string | null): StoredSave {
       parsed.nextCaptureId > maxId
         ? Math.trunc(parsed.nextCaptureId)
         : maxId + 1;
-    const cage = Array.isArray(parsed.cage)
-      ? parsed.cage.filter(isCageItem).slice(0, CAGE_CAPACITY)
+    const cage: CageItem[] = Array.isArray(parsed.cage)
+      ? parsed.cage
+          .filter(isCageItem)
+          .slice(0, CAGE_CAPACITY)
+          .map((item) => {
+            // Pre-v0.3.7 cage items carry sellPoints instead.
+            const legacy = item as CageItem & { sellPoints?: number };
+            const { sellPoints: _legacy, ...rest } = legacy;
+            return {
+              ...rest,
+              recordPoints: item.recordPoints ?? legacy.sellPoints ?? 0,
+            };
+          })
       : [];
     const eaten = Array.isArray(parsed.eaten)
       ? parsed.eaten.filter(isEatenNotice)
       : [];
-    // Pre-v0.3.2 saves have no sold registry. Their captures were
+    // Pre-v0.3.2 saves have no bonus registry. Their captures were
     // already paid (pre-v0.3.0) or judged novel at capture time,
-    // so treat every recorded species/morph as sold — except a
+    // so treat every recorded species/morph as consumed — except a
     // bonus claim still riding in the cage, which stays pending
     // and carries over if that insect is eaten or released.
     const pendingSpecies = new Set(
@@ -273,27 +293,39 @@ function parseSave(raw: string | null): StoredSave {
         .filter((c) => hasBonusClaim(c) && c.morph != null)
         .map((c) => morphKey(c.speciesId, c.morph as MorphId)),
     );
-    const soldSpecies = Array.isArray(parsed.soldSpecies)
-      ? parsed.soldSpecies.filter(
+    const legacy = parsed as Partial<StoredSave> & {
+      soldSpecies?: unknown;
+      soldMorphs?: unknown;
+    };
+    const bonusSpecies = Array.isArray(parsed.bonusSpecies)
+      ? parsed.bonusSpecies.filter(
           (v): v is SpeciesId => typeof v === "string",
         )
-      : [
-          ...new Set(
-            captures
-              .map((c) => c.speciesId)
-              .filter((id) => !pendingSpecies.has(id)),
-          ),
-        ];
-    const soldMorphs = Array.isArray(parsed.soldMorphs)
-      ? parsed.soldMorphs.filter((v): v is string => typeof v === "string")
-      : [
-          ...new Set(
-            captures
-              .filter((c) => c.morph != null)
-              .map((c) => morphKey(c.speciesId, c.morph as MorphId))
-              .filter((key) => !pendingMorphs.has(key)),
-          ),
-        ];
+      : Array.isArray(legacy.soldSpecies)
+        ? legacy.soldSpecies.filter(
+            (v): v is SpeciesId => typeof v === "string",
+          )
+        : [
+            ...new Set(
+              captures
+                .map((c) => c.speciesId)
+                .filter((id) => !pendingSpecies.has(id)),
+            ),
+          ];
+    const bonusMorphs = Array.isArray(parsed.bonusMorphs)
+      ? parsed.bonusMorphs.filter((v): v is string => typeof v === "string")
+      : Array.isArray(legacy.soldMorphs)
+        ? legacy.soldMorphs.filter(
+            (v): v is string => typeof v === "string",
+          )
+        : [
+            ...new Set(
+              captures
+                .filter((c) => c.morph != null)
+                .map((c) => morphKey(c.speciesId, c.morph as MorphId))
+                .filter((key) => !pendingMorphs.has(key)),
+            ),
+          ];
     return {
       version: 1,
       captures,
@@ -304,8 +336,8 @@ function parseSave(raw: string | null): StoredSave {
       nextCaptureId,
       cage,
       eaten,
-      soldSpecies,
-      soldMorphs,
+      bonusSpecies,
+      bonusMorphs,
     };
   } catch {
     // A damaged entry cannot be recovered; start fresh rather than
@@ -338,8 +370,8 @@ export interface SaveStore {
     /** The would-be cage item, price fixed at capture time. */
     cageItem: CageItem;
     points: {
-      /** Fixed at capture; paid when the cage is sold at home. */
-      sellPoints: number;
+      /** Fixed at capture; paid when recorded at home. */
+      recordPoints: number;
       isNewSpecies: boolean;
       isNewMorph: boolean;
       isRareMorph: boolean;
@@ -357,8 +389,9 @@ export interface SaveStore {
    *  clears them, so each loss is shown exactly once. */
   consumeEatenNotices(): { eaten: EatenNotice[] };
   releaseCageItem(args: { captureId: number }): { cage: CageItem[] };
-  sellCage(): {
-    sold: { speciesId: SpeciesId; count: number; points: number }[];
+  /** Record the whole cage at home: zukan entries and points. */
+  recordCage(): {
+    recorded: { speciesId: SpeciesId; count: number; points: number }[];
     total: number;
     wallet: Wallet;
     cage: CageItem[];
@@ -367,6 +400,8 @@ export interface SaveStore {
    *  now stands; the caller must not surface the loss — it is
    *  recorded and shown when the cage panel is next opened. */
   tickCagePredation(args?: { random?: () => number }): { cage: CageItem[] };
+  /** Zukan records only: captures recorded at home. Unrecorded
+   *  catches (released, eaten, still in the cage) are not listed. */
   listCaptures(args: { limit: number }): { captures: Capture[] };
   getWallet(): { wallet: Wallet };
   buyTool(args: { tool: "net" | "longnet" }): { wallet: Wallet };
@@ -432,11 +467,11 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     recordCapture(args) {
       const save = load();
       ensureWallet(save);
-      // The sale price is fixed now, but a novelty bonus is only
-      // consumed when an insect carrying it is actually sold:
-      // novelty for pricing is judged against what has been sold
-      // (plus a bonus carrier already in the cage), not against
-      // the zukan records. An eaten/released/swapped-out bonus
+      // The record points are fixed now, but a novelty bonus is
+      // only consumed when an insect carrying it is actually
+      // recorded at home: novelty is judged against what has been
+      // recorded (plus a bonus carrier already in the cage), not
+      // against past catches. An eaten/released/swapped-out bonus
       // carrier therefore leaves the bonus for the next catch.
       // The repeat count (incl. the every-tenth bonus) still
       // follows capture numbers.
@@ -447,17 +482,17 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         (c) => c.speciesId === args.speciesId && hasBonusClaim(c),
       );
       const isNewSpecies =
-        !bonusInCage && !save.soldSpecies.includes(args.speciesId);
-      const morphUnsold =
+        !bonusInCage && !save.bonusSpecies.includes(args.speciesId);
+      const morphUnrecorded =
         args.morph != null &&
-        !save.soldMorphs.includes(morphKey(args.speciesId, args.morph));
-      const isNewMorph = !bonusInCage && morphUnsold;
+        !save.bonusMorphs.includes(morphKey(args.speciesId, args.morph));
+      const isNewMorph = !bonusInCage && morphUnrecorded;
       const isRareMorph =
         isNewMorph &&
         (args.morph === "longwing" || args.morph === "melanic");
       const base = SPECIES_POINTS[args.speciesId] ?? 10;
       const catchNumber = prior.length + 1;
-      const sellPoints = isNewSpecies
+      const recordPoints = isNewSpecies
         ? base * NEW_SPECIES_MULTIPLIER
         : isRareMorph
           ? base * RARE_MORPH_MULTIPLIER
@@ -477,19 +512,22 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         habitat: args.habitat,
         gameTime: args.gameTime,
         caughtAt: new Date().toISOString(),
+        // Not in the zukan yet: that happens when it is recorded
+        // at home. Released or eaten, it never gets there.
+        recorded: false,
       };
       save.nextCaptureId += 1;
       save.captures.push(capture);
-      // The record is kept either way; the insect itself only
-      // enters the cage if the player picks カゴに入れる (or
-      // 入れ替える when full) on the catch card.
+      // The catch is kept for counting (every-tenth bonus) either
+      // way; the insect itself only enters the cage if the player
+      // picks カゴに入れる (or 入れ替える when full) on the card.
       const cageItem: CageItem = {
         captureId: capture.id,
         speciesId: args.speciesId,
         sizeMm: args.sizeMm,
         sex: args.sex,
         morph: args.morph,
-        sellPoints,
+        recordPoints,
         isNewSpecies,
         isNewMorph,
         isRareMorph,
@@ -499,7 +537,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         capture,
         cage: [...save.cage],
         cageItem,
-        points: { sellPoints, isNewSpecies, isNewMorph, isRareMorph },
+        points: { recordPoints, isNewSpecies, isNewMorph, isRareMorph },
       };
     },
 
@@ -550,7 +588,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       return { cage: [...save.cage] };
     },
 
-    sellCage() {
+    recordCage() {
       const save = load();
       const { row: wallet } = ensureWallet(save);
       const bySpecies = new Map<
@@ -559,43 +597,48 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       >();
       let total = 0;
       for (const item of save.cage) {
-        total += item.sellPoints;
+        total += item.recordPoints;
         const row = bySpecies.get(item.speciesId) ?? {
           speciesId: item.speciesId,
           count: 0,
           points: 0,
         };
         row.count += 1;
-        row.points += item.sellPoints;
+        row.points += item.recordPoints;
         bySpecies.set(item.speciesId, row);
       }
-      // Selling is what consumes a bonus claim. A first-record
+      // Recording at home is what consumes a bonus claim, and it
+      // is also what puts the insect in the zukan. A first-record
       // carrier consumes its species (and its morph, so the same
       // morph does not pay again); a morph-bonus carrier consumes
       // only its morph. Repeat-priced insects consume nothing, so
       // a bonus whose carrier was eaten/released stays pending.
+      const cageIds = new Set(save.cage.map((c) => c.captureId));
+      for (const capture of save.captures) {
+        if (cageIds.has(capture.id)) capture.recorded = true;
+      }
       for (const item of save.cage) {
         if (item.isNewSpecies) {
-          if (!save.soldSpecies.includes(item.speciesId)) {
-            save.soldSpecies.push(item.speciesId);
+          if (!save.bonusSpecies.includes(item.speciesId)) {
+            save.bonusSpecies.push(item.speciesId);
           }
           if (item.morph != null) {
             const key = morphKey(item.speciesId, item.morph);
-            if (!save.soldMorphs.includes(key)) save.soldMorphs.push(key);
+            if (!save.bonusMorphs.includes(key)) save.bonusMorphs.push(key);
           }
         } else if (
           (item.isNewMorph || item.isRareMorph) &&
           item.morph != null
         ) {
           const key = morphKey(item.speciesId, item.morph);
-          if (!save.soldMorphs.includes(key)) save.soldMorphs.push(key);
+          if (!save.bonusMorphs.includes(key)) save.bonusMorphs.push(key);
         }
       }
       save.cage = [];
       wallet.points += total;
       persist(save);
       return {
-        sold: [...bySpecies.values()],
+        recorded: [...bySpecies.values()],
         total,
         wallet: walletView(wallet),
         cage: [],
@@ -617,7 +660,8 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         );
         // One roll per tick (the game ticks every 10 game
         // minutes): a smaller cage-mate is sometimes simply gone.
-        // The capture record stays; only the sale is lost.
+        // An unrecorded victim never reaches the zukan; the
+        // catch still counts toward the every-tenth bonus.
         if (prey.length > 0 && random() < 0.3) {
           const victim =
             prey[Math.floor(random() * prey.length)] ?? prey[0];
@@ -641,7 +685,8 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     listCaptures(args) {
       const save = load();
       const limit = Math.max(0, Math.min(500, Math.trunc(args.limit)));
-      const captures = [...save.captures]
+      const captures = save.captures
+        .filter((c) => c.recorded)
         .sort((a, b) => b.id - a.id)
         .slice(0, limit);
       return { captures };

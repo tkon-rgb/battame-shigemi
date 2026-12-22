@@ -55,7 +55,7 @@ export interface GameEvents {
   onShakeAvailable: (available: boolean) => void;
   /** A flip stone is close enough to slide aside. */
   onStoneAvailable: (available: boolean) => void;
-  /** The player is at the house doorstep, where the cage sells. */
+  /** The player is at the house doorstep, where the cage is recorded. */
   onHomeAvailable: (available: boolean) => void;
   /** 10 game minutes passed; roll cage predation (silently). */
   onCageTick: () => void;

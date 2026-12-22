@@ -23,7 +23,7 @@ export const api = {
   releaseCageItem: async (
     args: Parameters<SaveStore["releaseCageItem"]>[0],
   ) => store.releaseCageItem(args),
-  sellCage: async (_args: Record<string, never>) => store.sellCage(),
+  recordCage: async (_args: Record<string, never>) => store.recordCage(),
   tickCagePredation: async (_args: Record<string, never>) =>
     store.tickCagePredation(),
   getWallet: async (_args: Record<string, never>) => store.getWallet(),
