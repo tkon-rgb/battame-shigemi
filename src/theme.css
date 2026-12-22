@@ -134,13 +134,8 @@
     min-height: 1.75rem;
     padding: 0.25rem 0.625rem;
   }
-  .game-controls {
-    padding-top: 0.5rem;
-    padding-right: 0.5rem;
-    padding-left: 0.5rem;
-  }
-  .game-controls-inner {
-    gap: 0.5rem;
+  .left-controls {
+    bottom: 5.5rem;
   }
   .control-btn {
     padding: 0.5rem 0.875rem;
@@ -174,19 +169,14 @@
 }
 
 /* The letterbox strip itself: the bottom of the page can sit under
-   the host's bar, so a bottom-anchored button column gets cut off
-   (the net button half-hidden). Anchor the controls in a row under
-   the HUD instead, where they are always on screen. */
+   the host's bar, so bottom-anchored controls get cut off. Pull
+   them up into the strip that is always on screen. */
 @media (max-height: 340px) {
-  .game-controls {
-    top: 3rem;
-    bottom: auto;
-    align-items: flex-start;
-    padding: 0 0.5rem;
+  .left-controls {
+    bottom: 4.25rem;
   }
-  .game-controls-inner {
-    flex-direction: row;
-    align-items: center;
+  .right-controls {
+    bottom: 0.5rem;
   }
   .control-btn {
     padding: 0.4375rem 0.75rem;
@@ -197,6 +187,7 @@
   }
   .message-toast {
     top: 6.75rem;
+    bottom: auto;
   }
   .title-heading {
     margin-top: 0.5rem;

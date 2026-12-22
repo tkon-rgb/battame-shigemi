@@ -10,6 +10,7 @@ import {
   monthDay,
   seasonWord,
   type CatchResult,
+  type ContextAction,
 } from "./game";
 import {
   ORDER_GROUPS,
@@ -31,7 +32,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.3.7";
+const APP_VERSION = "0.3.8";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -73,8 +74,13 @@ export function App() {
   const lastSavedClockRef = useRef<number | null>(null);
   const [debugInfo, setDebugInfo] = useState<string | null>(null);
   const [dayOfYear, setDayOfYear] = useState(DEFAULT_DAY);
-  const [shakeAvailable, setShakeAvailable] = useState(false);
-  const [stoneAvailable, setStoneAvailable] = useState(false);
+  // The single contextual action above the catch button (record at
+  // the doorstep, else the nearer of tree/stone), plus its runner-up
+  // for when recording cannot be shown (empty cage).
+  const [contextAction, setContextAction] = useState<ContextAction | null>(
+    null,
+  );
+  const [contextAlt, setContextAlt] = useState<ContextAction | null>(null);
   const [clock, setClock] = useState("17:30");
   const [phase, setPhase] = useState("夕方");
   const [message, setMessage] = useState<string | null>(null);
@@ -140,10 +146,10 @@ export function App() {
   const requestLockRef = useRef<(() => void) | null>(null);
   // Refs so the keyboard handler can read availability without
   // re-registering (which would drop held movement keys).
-  const shakeRef = useRef(shakeAvailable);
-  shakeRef.current = shakeAvailable;
-  const stoneRef = useRef(stoneAvailable);
-  stoneRef.current = stoneAvailable;
+  const contextRef = useRef(contextAction);
+  contextRef.current = contextAction;
+  const contextAltRef = useRef(contextAlt);
+  contextAltRef.current = contextAlt;
   const mouseLookRef = useRef(mouseLook);
   mouseLookRef.current = mouseLook;
   const [playingClip, setPlayingClip] = useState<SpeciesId | null>(null);
@@ -388,9 +394,11 @@ export function App() {
         dayOfYearRef.current = day;
         if (save) progressMutateRef.current({ dayOfYear: day });
       },
-      onShakeAvailable: (available) => setShakeAvailable(available),
-      onStoneAvailable: (available) => setStoneAvailable(available),
-      onHomeAvailable: (available) => setHomeAvailable(available),
+      onContextAction: (action, alt, atHome) => {
+        setContextAction(action);
+        setContextAlt(alt);
+        setHomeAvailable(atHome);
+      },
       onCageTick: () => {
         // Cage predation gives no advance warning and no badge:
         // the loss is recorded in the save and reported when the
@@ -473,8 +481,12 @@ export function App() {
       if (key === "e") {
         // The contextual action, for when the mouse is captured
         // (pointer lock) and the on-screen button can't be clicked.
-        if (shakeRef.current) gameRef.current?.shakeBranch();
-        else if (stoneRef.current) gameRef.current?.flipStone();
+        const field =
+          contextRef.current === "home"
+            ? contextAltRef.current
+            : contextRef.current;
+        if (field === "shake") gameRef.current?.shakeBranch();
+        else if (field === "stone") gameRef.current?.flipStone();
         return;
       }
       if (key === "shift") {
@@ -794,6 +806,14 @@ export function App() {
   });
   const activeOrder =
     orderStats.find((g) => g.order === zukanOrder) ?? orderStats[0];
+  // Recording needs something in the cage; with an empty cage the
+  // runner-up (tree/stone) takes the contextual slot instead.
+  const shownContext: ContextAction | null =
+    contextAction === "home" && cage.length === 0
+      ? contextAlt
+      : contextAction;
+  const controlsVisible =
+    started && !catchResult && !zukanOpen && !shopOpen && !cageOpen && !catchBanner;
 
   // Full width, not the default portrait column: in landscape the
   // satoyama, HUD and controls use the whole wide screen.
@@ -810,41 +830,59 @@ export function App() {
           aria-label="里山の3Dマップ"
         />
 
-        {/* HUD (in game only; the title screen has its own menu) */}
+        {/* HUD (in game only; the title screen has its own menu).
+            Fixed places, nothing stacks: date/time, points and the
+            cage count in one pill at top center, 図鑑 and the view
+            toggle at top right. */}
         {started && (
         <div className="hud-bar pointer-events-none absolute inset-x-0 top-0 z-20 flex items-start justify-between gap-2 p-3 pt-safe">
-          <div className="flex flex-col items-start gap-2">
-            <div className="whitespace-nowrap rounded-xl bg-[#141a33]/70 px-3 py-1.5 backdrop-blur-sm">
-              <span className="hud-clock text-lg font-semibold tabular-nums" style={{ fontFamily: SERIF }}>
-                {clock}
+          <div className="hidden w-28 shrink-0 sm:block" aria-hidden="true" />
+          <div className="flex max-w-[calc(100vw-9.5rem)] flex-wrap items-center justify-center gap-x-2.5 gap-y-1 rounded-2xl bg-[#141a33]/70 px-3 py-1.5 backdrop-blur-sm sm:max-w-none">
+            <span className="whitespace-nowrap text-xs text-[#b9b4a4]">
+              {dateLabel(dayOfYear)}
+              <span className="hidden min-[430px]:inline">
+                ・{seasonWord(dayOfYear)}
               </span>
-              <span className="ml-2 text-sm text-[#ffb84d]">{phase}</span>
-              <span className="ml-2 text-xs text-[#b9b4a4]">
-                {dateLabel(dayOfYear)}・{seasonWord(dayOfYear)}
+            </span>
+            <span className="hud-clock whitespace-nowrap text-lg font-semibold tabular-nums" style={{ fontFamily: SERIF }}>
+              {clock}
+            </span>
+            <span className="whitespace-nowrap text-sm text-[#ffb84d]">{phase}</span>
+            {wallet && !debugMode && (
+              <span className="whitespace-nowrap text-xs font-semibold text-[#ffb84d]">
+                {wallet.points}ポイント
               </span>
-              <span className="ml-2 hidden text-xs text-[#b9b4a4] min-[430px]:inline">
-                図鑑 {caughtSpecies.size}/{SPECIES.length}種
+            )}
+            {!debugMode && (
+              <span className="whitespace-nowrap text-xs font-semibold text-[#d8d2c0]">
+                かご {cage.length}/{cageCapacity}
               </span>
-            </div>
-            <div className="flex items-center gap-2">
-              {!debugMode && !catchResult && !zukanOpen && !shopOpen && (
-                <button
-                  type="button"
-                  aria-label="ゲーム内時間を30分進める"
-                  onClick={() => gameRef.current?.advanceTime(30)}
-                  className="time-skip-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#141a33]/70 px-3 py-1.5 text-xs font-medium text-[#d8d2c0] backdrop-blur-sm active:bg-[#232a4a]"
-                >
-                  30分進める
-                </button>
-              )}
-              {wallet && !debugMode && (
-                <span className="whitespace-nowrap rounded-full bg-[#141a33]/70 px-3 py-1.5 text-xs font-semibold text-[#ffb84d] backdrop-blur-sm">
-                  {wallet.points}ポイント・{TOOL_DEFS[equippedTool].name}
-                </span>
-              )}
-            </div>
+            )}
+            {!debugMode && !catchResult && !zukanOpen && !shopOpen && (
+              <button
+                type="button"
+                aria-label="ゲーム内時間を30分進める"
+                onClick={() => gameRef.current?.advanceTime(30)}
+                className="time-skip-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#232a4a]/80 px-2.5 py-1 text-[11px] font-medium text-[#d8d2c0] active:bg-[#2c3460]"
+              >
+                30分進める
+              </button>
+            )}
+            {!debugMode && (
+              <button
+                type="button"
+                aria-label="翌週へ進める"
+                onClick={() => {
+                  gameRef.current?.advanceWeek();
+                  setCatchBanner(false);
+                }}
+                className="time-skip-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#232a4a]/80 px-2.5 py-1 text-[11px] font-medium text-[#d8d2c0] active:bg-[#2c3460]"
+              >
+                翌週へ
+              </button>
+            )}
           </div>
-          <div className="pointer-events-auto flex gap-2">
+          <div className="pointer-events-auto flex shrink-0 items-start gap-2">
             {!debugMode && (
               <button
                 type="button"
@@ -855,17 +893,35 @@ export function App() {
                 図鑑
               </button>
             )}
-            {started && !debugMode && (
+            {controlsVisible && !debugMode && (
               <button
                 type="button"
-                aria-label="翌週へ進める"
+                aria-label={
+                  lookMode
+                    ? "視点を俯瞰に切り替える（現在：一人称）"
+                    : "視点を一人称に切り替える（現在：俯瞰）"
+                }
+                aria-pressed={lookMode}
                 onClick={() => {
-                  gameRef.current?.advanceWeek();
-                  setCatchBanner(false);
+                  const entering = !lookMode;
+                  gameRef.current?.setLookMode(entering);
+                  // This click is the user gesture pointer lock
+                  // needs: engage it right away so the cursor is
+                  // hidden from the first moment of first person.
+                  if (entering) requestLockRef.current?.();
                 }}
-                className="hud-btn whitespace-nowrap rounded-xl bg-[#141a33]/70 px-3.5 py-2 text-sm font-medium backdrop-blur-sm active:bg-[#232a4a]"
+                className={`flex h-11 w-11 flex-col items-center justify-center rounded-full leading-none shadow-lg ${
+                  lookMode
+                    ? "bg-[#ffb84d] text-[#2a1e08]"
+                    : "bg-[#141a33]/70 text-[#f2ead8] backdrop-blur-sm"
+                }`}
               >
-                翌週へ
+                <span aria-hidden="true" className="text-base">
+                  🎥
+                </span>
+                <span aria-hidden="true" className="mt-0.5 text-[8px] font-bold">
+                  {lookMode ? "一人称" : "俯瞰"}
+                </span>
               </button>
             )}
             {debugMode && (
@@ -906,10 +962,10 @@ export function App() {
           </div>
         )}
 
-        {/* Message toast */}
+        {/* Message toast: one line at bottom center. */}
         {message && started && !catchResult && !catchBanner && (
-          <div className="message-toast pointer-events-none absolute inset-x-0 top-24 z-20 flex justify-center px-4">
-            <p className="max-w-md rounded-xl bg-[#141a33]/78 px-4 py-2 text-center text-sm leading-relaxed backdrop-blur-sm">
+          <div className="message-toast pointer-events-none absolute inset-x-0 bottom-28 z-20 flex justify-center px-4 landscape:bottom-20">
+            <p className="max-w-[62vw] overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-[#141a33]/78 px-4 py-1.5 text-center text-sm backdrop-blur-sm">
               {message}
             </p>
           </div>
@@ -1305,87 +1361,20 @@ export function App() {
           />
         )}
 
-        {/* Controls */}
-        {started && !catchResult && !zukanOpen && !shopOpen && !cageOpen && !catchBanner && (
-          <div className="game-controls pointer-events-none absolute inset-x-0 bottom-0 z-20 flex items-end justify-end p-4 pb-safe">
-            <div className="game-controls-inner flex flex-col items-end gap-3 landscape:gap-2">
-              {shakeAvailable && (
-                <button
-                  type="button"
-                  aria-label="木を揺らす"
-                  onClick={() => gameRef.current?.shakeBranch()}
-                  className="catch-banner-pop control-btn pointer-events-auto rounded-full bg-[#87a860] px-4 py-3 text-sm font-bold text-[#14240c] shadow-lg active:bg-[#769552] landscape:py-2"
-                >
-                  木を揺らす
-                </button>
-              )}
-              {stoneAvailable && !debugMode && (
-                <button
-                  type="button"
-                  aria-label="石をどける"
-                  onClick={() => gameRef.current?.flipStone()}
-                  className="catch-banner-pop control-btn pointer-events-auto rounded-full bg-[#8d8d84] px-4 py-3 text-sm font-bold text-[#1c1c18] shadow-lg active:bg-[#7a7a72] landscape:py-2"
-                >
-                  石をどける
-                </button>
-              )}
-              {!debugMode && (
-                <button
-                  type="button"
-                  aria-label={
-                    lookMode
-                      ? "視点を俯瞰に切り替える（現在：一人称）"
-                      : "視点を一人称に切り替える（現在：俯瞰）"
-                  }
-                  aria-pressed={lookMode}
-                  onClick={() => {
-                    const entering = !lookMode;
-                    gameRef.current?.setLookMode(entering);
-                    // This click is the user gesture pointer lock
-                    // needs: engage it right away so the cursor is
-                    // hidden from the first moment of first person.
-                    if (entering) requestLockRef.current?.();
-                  }}
-                  className={`pointer-events-auto flex h-11 w-11 flex-col items-center justify-center rounded-full leading-none shadow-lg ${
-                    lookMode
-                      ? "bg-[#ffb84d] text-[#2a1e08]"
-                      : "bg-[#1e2747]/88 text-[#f2ead8] backdrop-blur-sm"
-                  }`}
-                >
-                  <span aria-hidden="true" className="text-base">
-                    🎥
-                  </span>
-                  <span aria-hidden="true" className="mt-0.5 text-[8px] font-bold">
-                    {lookMode ? "一人称" : "俯瞰"}
-                  </span>
-                </button>
-              )}
-              {homeAvailable && !debugMode && cage.length > 0 && (
-                <button
-                  type="button"
-                  aria-label={`かごの中身を家で記録する（${cage.length}匹）`}
-                  onClick={openCage}
-                  className="catch-banner-pop control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] landscape:py-2"
-                >
-                  家で記録する（{cage.length}匹）
-                </button>
-              )}
-              {!debugMode && (
-                <button
-                  type="button"
-                  aria-label={`虫かごを見る（${cage.length}/${cageCapacity}匹）`}
-                  onClick={openCage}
-                  className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-3 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
-                >
-                  虫かご {cage.length}/{cageCapacity}
-                </button>
-              )}
-              {!debugMode && (
+        {/* Controls, each in a fixed place so nothing stacks:
+            道具・かご small at bottom left above the stick area,
+            the big catch button alone at bottom right with そっと歩く
+            up-left of it and the one contextual button (record /
+            tree / stone) in the slot above it. */}
+        {controlsVisible && (
+          <div className="pointer-events-none absolute inset-0 z-20">
+            {!debugMode && (
+              <div className="left-controls absolute bottom-36 left-4 flex gap-2 landscape:bottom-24">
                 <button
                   type="button"
                   aria-label="道具画面を開く（ポイントで網や長網を買う）"
                   onClick={openShop}
-                  className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-3 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
+                  className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-2.5 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
                 >
                   道具
                   {wallet &&
@@ -1398,48 +1387,92 @@ export function App() {
                       ) : null;
                     })()}
                 </button>
-              )}
-              <button
-                type="button"
-                aria-label="そっと歩く"
-                aria-pressed={sneaking}
-                onClick={toggleSneak}
-                className={`control-btn pointer-events-auto rounded-full px-4 py-3 text-sm font-bold shadow-lg landscape:py-2 ${
-                  sneaking
-                    ? "bg-[#87a860] text-[#14240c]"
-                    : "bg-[#1e2747]/88 text-[#f2ead8] backdrop-blur-sm"
-                }`}
-              >
-                そっと{sneaking ? "歩行中" : "歩く"}
-              </button>
-              {!debugMode && (
                 <button
                   type="button"
-                  aria-label={TOOL_DEFS[equippedTool].actionLabel}
-                  onClick={() => gameRef.current?.swingTool()}
-                  className="net-btn pointer-events-auto h-20 w-20 rounded-full bg-[#ffb84d] text-base font-bold text-[#2a1e08] shadow-xl active:bg-[#f5a83a] landscape:h-16 landscape:w-16 landscape:text-sm"
+                  aria-label={`虫かごを見る（${cage.length}/${cageCapacity}匹）`}
+                  onClick={openCage}
+                  className="control-btn pointer-events-auto whitespace-nowrap rounded-full bg-[#1e2747]/88 px-4 py-2.5 text-sm font-bold text-[#f2ead8] shadow-lg backdrop-blur-sm active:bg-[#232a4a] landscape:py-2"
                 >
-                  {equippedTool === "hand" ? (
-                    <>
-                      手で
-                      <br />
-                      捕る
-                    </>
-                  ) : equippedTool === "longnet" ? (
-                    <>
-                      長網を
-                      <br />
-                      振る
-                    </>
-                  ) : (
-                    <>
-                      網を
-                      <br />
-                      振る
-                    </>
-                  )}
+                  虫かご {cage.length}/{cageCapacity}
                 </button>
-              )}
+              </div>
+            )}
+            <div className="right-controls absolute bottom-4 right-4 pb-safe landscape:bottom-3">
+              <div className="relative">
+                {shownContext === "shake" && (
+                  <button
+                    type="button"
+                    aria-label="木を揺らす"
+                    onClick={() => gameRef.current?.shakeBranch()}
+                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-full right-0 mb-3 whitespace-nowrap rounded-full bg-[#87a860] px-4 py-3 text-sm font-bold text-[#14240c] shadow-lg active:bg-[#769552] landscape:py-2"
+                  >
+                    木を揺らす
+                  </button>
+                )}
+                {shownContext === "stone" && !debugMode && (
+                  <button
+                    type="button"
+                    aria-label="石をどける"
+                    onClick={() => gameRef.current?.flipStone()}
+                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-full right-0 mb-3 whitespace-nowrap rounded-full bg-[#8d8d84] px-4 py-3 text-sm font-bold text-[#1c1c18] shadow-lg active:bg-[#7a7a72] landscape:py-2"
+                  >
+                    石をどける
+                  </button>
+                )}
+                {shownContext === "home" && !debugMode && cage.length > 0 && (
+                  <button
+                    type="button"
+                    aria-label={`かごの中身を家で記録する（${cage.length}匹）`}
+                    onClick={openCage}
+                    className="catch-banner-pop control-btn pointer-events-auto absolute bottom-full right-0 mb-3 whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] landscape:py-2"
+                  >
+                    家で記録する（{cage.length}匹）
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="そっと歩く"
+                  aria-pressed={sneaking}
+                  onClick={toggleSneak}
+                  className={`control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full px-3.5 py-2.5 text-sm font-bold shadow-lg landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2 ${
+                    sneaking
+                      ? "bg-[#87a860] text-[#14240c]"
+                      : "bg-[#1e2747]/88 text-[#f2ead8] backdrop-blur-sm"
+                  }`}
+                >
+                  そっと{sneaking ? "歩行中" : "歩く"}
+                </button>
+                {!debugMode ? (
+                  <button
+                    type="button"
+                    aria-label={TOOL_DEFS[equippedTool].actionLabel}
+                    onClick={() => gameRef.current?.swingTool()}
+                    className="net-btn pointer-events-auto h-20 w-20 rounded-full bg-[#ffb84d] text-base font-bold text-[#2a1e08] shadow-xl active:bg-[#f5a83a] landscape:h-16 landscape:w-16 landscape:text-sm"
+                  >
+                    {equippedTool === "hand" ? (
+                      <>
+                        手で
+                        <br />
+                        捕る
+                      </>
+                    ) : equippedTool === "longnet" ? (
+                      <>
+                        長網を
+                        <br />
+                        振る
+                      </>
+                    ) : (
+                      <>
+                        網を
+                        <br />
+                        振る
+                      </>
+                    )}
+                  </button>
+                ) : (
+                  <div className="h-20 w-20 landscape:h-16 landscape:w-16" aria-hidden="true" />
+                )}
+              </div>
             </div>
           </div>
         )}

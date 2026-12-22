@@ -6,7 +6,6 @@ activeWindows,
 SPECIES,
 rollMorph,
 seasonCount,
-seasonPresence,
 type MorphId,
 type Species,
 type SpeciesId,
@@ -42,6 +41,9 @@ export interface CatchResult {
   gameTime: string;
 }
 
+/** The one contextual action offered above the catch button. */
+export type ContextAction = "home" | "shake" | "stone";
+
 export interface GameEvents {
   onClock: (label: string, phase: string, minutes: number) => void;
   /** The net connected; the in-world catch action is playing. */
@@ -51,12 +53,18 @@ export interface GameEvents {
   onMessage: (message: string) => void;
   /** Season date changed; save=true when the player advanced a week. */
   onDate: (dayOfYear: number, label: string, save: boolean) => void;
-  /** A canopy insect is close enough to shake down. */
-  onShakeAvailable: (available: boolean) => void;
-  /** A flip stone is close enough to slide aside. */
-  onStoneAvailable: (available: boolean) => void;
-  /** The player is at the house doorstep, where the cage is recorded. */
-  onHomeAvailable: (available: boolean) => void;
+  /**
+   * The contextual action to offer above the catch button: recording
+   * at the doorstep wins over tree/stone, and between those the
+   * nearer one wins. altAction is the runner-up, for when the winner
+   * cannot be shown (recording with an empty cage). atHome says the
+   * player is at the doorstep regardless of the winner.
+   */
+  onContextAction: (
+    action: ContextAction | null,
+    altAction: ContextAction | null,
+    atHome: boolean,
+  ) => void;
   /** 10 game minutes passed; roll cage predation (silently). */
   onCageTick: () => void;
   /** Sound-position debug readout (null outside debug mode). */
@@ -129,6 +137,10 @@ const PLAYER_RADIUS = 0.3;
  * the player here. Facing west is atan2(-1, 0) = -PI/2.
  */
 const DOORSTEP = { x: 15.5, z: 21.5 };
+/** How close the trunk / stone must be for its button to appear:
+ *  arm's reach, so the player walks right up to it. */
+const SHAKE_REACH = 1.5;
+const STONE_REACH = 1.2;
 const DOOR_FACING = -Math.PI / 2;
 
 /**
@@ -682,7 +694,9 @@ export class Game {
   private dayOfYear = DEFAULT_DAY;
   private shakeAvailable = false;
   private stoneAvailable = false;
-  private homeAvailable = false;
+  private contextAction: ContextAction | null = null;
+  private contextAlt: ContextAction | null = null;
+  private atHome = false;
   private cageTickAccumMin = 0;
   /** Tree currently shaking after a 木を揺らす tap. */
   private treeShake: { tree: ShakeableTree; t: number } | null = null;
@@ -1052,11 +1066,7 @@ export class Game {
     if (this.debug) return;
     const before = this.dayOfYear;
     let next = before + 7;
-    let wrapped = false;
-    if (next > SEASON_END) {
-      next = SEASON_START;
-      wrapped = true;
-    }
+    if (next > SEASON_END) next = SEASON_START;
     this.dayOfYear = next;
     // Keep whichever view the player is in (first person is the main
     // one now); just face the head west again at the doorstep.
@@ -1093,30 +1103,7 @@ export class Game {
     this.updateHeadlamp();
     this.emitClock(true);
     this.events.onDate(next, dateLabel(next), true);
-    // Tell the player how the cast changed with the season.
-    const arrived = SPECIES.filter(
-      (sp) => seasonPresence(sp, before) === 0 && seasonPresence(sp, next) > 0,
-    ).map((sp) => sp.name);
-    const departed = SPECIES.filter(
-      (sp) => seasonPresence(sp, before) > 0 && seasonPresence(sp, next) === 0,
-    ).map((sp) => sp.name);
-    if (wrapped) {
-      this.events.onMessage(
-        `${dateLabel(next)}。新しい夏が始まった。草地から夏の声が戻ってきた`,
-      );
-    } else if (arrived.length > 0) {
-      this.events.onMessage(
-        `${dateLabel(next)}。${arrived.join("、")}の季節`,
-      );
-    } else if (departed.length > 0) {
-      this.events.onMessage(
-        `${dateLabel(next)}。${departed.join("、")}は終わり`,
-      );
-    } else {
-      this.events.onMessage(
-        `${dateLabel(next)}、${seasonWord(next)}の${phaseLabel(this.clockMin, next)}。一週間進んだ`,
-      );
-    }
+    this.announceMonthChange(before, next);
   }
 
   /**
@@ -1144,7 +1131,7 @@ export class Game {
    */
   shakeBranch(): void {
     if (!this.running || this.paused || this.catchSeq || this.debug) return;
-    const tree = this.nearestTree();
+    const tree = this.nearestTree()?.tree;
     if (!tree) return;
     if (this.treeShake && this.treeShake.tree !== tree) {
       this.treeShake.tree.group.rotation.x = 0;
@@ -1197,17 +1184,17 @@ export class Game {
   }
 
   /** Nearest shakeable tree within reach of the trunk, if any. */
-  private nearestTree(): ShakeableTree | null {
+  private nearestTree(): { tree: ShakeableTree; dist: number } | null {
     let best: ShakeableTree | null = null;
     let bestDist = Infinity;
     for (const tree of this.world.trees) {
       const d = Math.hypot(tree.x - this.playerPos.x, tree.z - this.playerPos.z);
-      if (d < 3.4 && d < bestDist) {
+      if (d < SHAKE_REACH && d < bestDist) {
         best = tree;
         bestDist = d;
       }
     }
-    return best;
+    return best ? { tree: best, dist: bestDist } : null;
   }
 
   /** Canopy insect sitting in this tree, ready to be shaken down. */
@@ -1241,7 +1228,7 @@ export class Game {
    */
   flipStone(): void {
     if (!this.running || this.paused || this.catchSeq || this.debug) return;
-    const stone = this.nearestFlipStone();
+    const stone = this.nearestFlipStone()?.stone;
     if (!stone || stone.target === 1) return;
     stone.target = 1;
     stone.timer = 16;
@@ -1278,12 +1265,12 @@ export class Game {
     let bestDist = Infinity;
     for (const stone of this.world.flipStones) {
       const d = Math.hypot(stone.x - this.playerPos.x, stone.z - this.playerPos.z);
-      if (d < 2.7 && d < bestDist) {
+      if (d < STONE_REACH && d < bestDist) {
         best = stone;
         bestDist = d;
       }
     }
-    return best;
+    return best ? { stone: best, dist: bestDist } : null;
   }
 
   /** Animate flipped stones sliding aside and, later, back. */
@@ -1659,6 +1646,17 @@ export class Game {
   }
 
   /**
+   * Season turnover gets one short line when the month rolls
+   * over; which species came and went is for the player to
+   * notice by ear, not a cast list.
+   */
+  private announceMonthChange(before: number, next: number): void {
+    if (monthDay(before).month !== monthDay(next).month) {
+      this.events.onMessage("新しい虫が見つかるかも");
+    }
+  }
+
+  /**
    * One calendar day passes at midnight: the season advances a day
    * (wrapping to a new summer past Nov 10), the date is saved, and
    * the population is reconciled with the new date's cast — summer
@@ -1668,28 +1666,11 @@ export class Game {
   private advanceDate(): void {
     const before = this.dayOfYear;
     let next = before + 1;
-    let wrapped = false;
-    if (next > SEASON_END) {
-      next = SEASON_START;
-      wrapped = true;
-    }
+    if (next > SEASON_END) next = SEASON_START;
     this.dayOfYear = next;
     this.reconcilePopulation();
     this.events.onDate(next, dateLabel(next), true);
-    if (wrapped) {
-      this.events.onMessage(
-        `0時を過ぎて${dateLabel(next)}。新しい夏が始まった。草地から夏の声が戻ってきた`,
-      );
-    } else {
-      const arrived = SPECIES.filter(
-        (sp) => seasonPresence(sp, before) === 0 && seasonPresence(sp, next) > 0,
-      ).map((sp) => sp.name);
-      this.events.onMessage(
-        arrived.length > 0
-          ? `${dateLabel(next)}になった。${arrived.join("、")}の季節が近い`
-          : `0時を過ぎて${dateLabel(next)}になった`,
-      );
-    }
+    this.announceMonthChange(before, next);
   }
 
   /**
@@ -1782,10 +1763,11 @@ export class Game {
     this.updateBurst(dt);
     this.updateTreeShake(dt);
     this.updateFlipStones(dt);
-    const shakeNow = !this.debug && this.nearestTree() !== null;
+    const nearTree = this.debug ? null : this.nearestTree();
+    const nearStone = this.debug ? null : this.nearestFlipStone();
+    const shakeNow = nearTree !== null;
     if (shakeNow !== this.shakeAvailable) {
       this.shakeAvailable = shakeNow;
-      this.events.onShakeAvailable(shakeNow);
       if (shakeNow && this.running) {
         this.announce(
           "shake-ready",
@@ -1793,10 +1775,9 @@ export class Game {
         );
       }
     }
-    const stoneNow = !this.debug && this.nearestFlipStone() !== null;
+    const stoneNow = nearStone !== null;
     if (stoneNow !== this.stoneAvailable) {
       this.stoneAvailable = stoneNow;
-      this.events.onStoneAvailable(stoneNow);
       if (stoneNow && this.running) {
         this.announce(
           "stone-ready",
@@ -1810,9 +1791,30 @@ export class Game {
         this.playerPos.x - DOORSTEP.x,
         this.playerPos.z - DOORSTEP.z,
       ) < 3.2;
-    if (homeNow !== this.homeAvailable) {
-      this.homeAvailable = homeNow;
-      this.events.onHomeAvailable(homeNow);
+    // One contextual button above the catch button: recording at
+    // the doorstep first, otherwise whichever of tree/stone is
+    // nearer. The runner-up rides along for an empty cage.
+    const fieldAction: ContextAction | null =
+      nearTree && nearStone
+        ? nearTree.dist <= nearStone.dist
+          ? "shake"
+          : "stone"
+        : nearTree
+          ? "shake"
+          : nearStone
+            ? "stone"
+            : null;
+    const action: ContextAction | null = homeNow ? "home" : fieldAction;
+    const alt: ContextAction | null = homeNow ? fieldAction : null;
+    if (
+      action !== this.contextAction ||
+      alt !== this.contextAlt ||
+      homeNow !== this.atHome
+    ) {
+      this.contextAction = action;
+      this.contextAlt = alt;
+      this.atHome = homeNow;
+      this.events.onContextAction(action, alt, homeNow);
     }
     this.updateCamera(dt);
     this.updateHeadlamp();
