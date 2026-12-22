@@ -101,8 +101,8 @@ export const FLIP_STONE_SPOTS: { x: number; z: number }[] = [
   { x: -2.8, z: 2 },
   { x: 2.6, z: 10 },
   { x: -3.0, z: 18 },
-  { x: 6, z: 21.4 },
-  { x: 12.5, z: 22.5 },
+  { x: 6, z: 19.2 },
+  { x: 12.5, z: 24.2 },
   { x: 11.8, z: 15.8 },
   { x: -8, z: 6 },
   { x: -14, z: -4 },
@@ -545,8 +545,10 @@ const COLONIES: Partial<
   // garden trees while クサヒバリ takes the hedge interior, so the
   // two small hedge singers separate by place as well as voice.
   kanetataki: { x: 17, z: 15.1, spreadX: 4, spreadZ: 0.7 },
-  // The mown south lawn, apart from クチナガコオロギ's dry patch.
-  shibasuzu: { x: 14.5, z: 22.5, spreadX: 2.5, spreadZ: 1.2 },
+  // The mown south lawn, south of the east-west path that now
+  // runs to the west-facing door (z 20.1-22.9), apart from
+  // クチナガコオロギ's dry patch.
+  shibasuzu: { x: 14.5, z: 24.8, spreadX: 2.5, spreadZ: 1.0 },
   // Northwest forest floor leaf litter.
   moriokame: { x: -14, z: -20.5, spreadX: 3, spreadZ: 1.2 },
   // Damp low grass on the south stretch of the west bank, below
@@ -710,7 +712,7 @@ function groundTexture(): THREE.CanvasTexture {
   // Mown lawn in the front and side garden: a maintained green
   // base under the low lawn tufts, with faint mowing stripes.
   // The flower beds stay soil, and the dirt path painted below
-  // still crosses the west side of the front garden.
+  // crosses the side garden to the west-facing door.
   rect(11.25, 13.35, 23.65, 18.95, "rgba(92,138,66,0.88)");
   rect(11.25, 20.45, 23.65, 26.25, "rgba(96,140,68,0.82)");
   for (let x = 11.25; x < 23.65; x += 1.55) {
@@ -720,15 +722,24 @@ function groundTexture(): THREE.CanvasTexture {
   rect(12.35, 14.05, 17.15, 16.55, "rgba(122,96,66,0.72)");
   rect(21.35, 14.05, 23.65, 16.55, "rgba(122,96,66,0.72)");
   // Dirt path: south bank up the mountain slope into the forest,
-  // branch east to the house
+  // branch east to the house. The branch is centred on the
+  // west-facing door (z 21.5) and ends at the west wall (x 17),
+  // so it meets the doorstep instead of the house's northwest
+  // corner as the old north-door alignment did.
   g.fillStyle = "#a98a5f";
   g.fillRect(px(-1.25), pz(-33), px(1.25) - px(-1.25), pz(34.4) - pz(-33));
-  g.fillRect(px(0), pz(17.4), px(17) - px(0), pz(20.2) - pz(17.4));
+  g.fillRect(px(0), pz(20.1), px(17) - px(0), pz(22.9) - pz(20.1));
   // Path speckle
   for (let i = 0; i < 500; i++) {
     const along = Math.random();
     const x = px(-1.5 + Math.random() * 3);
     const y = pz(-33 + along * 67);
+    g.fillStyle = Math.random() < 0.5 ? "rgba(140,112,76,0.5)" : "rgba(196,168,124,0.5)";
+    g.fillRect(x, y, 3, 3);
+  }
+  for (let i = 0; i < 160; i++) {
+    const x = px(Math.random() * 17);
+    const y = pz(20.1 + Math.random() * 2.8);
     g.fillStyle = Math.random() < 0.5 ? "rgba(140,112,76,0.5)" : "rgba(196,168,124,0.5)";
     g.fillRect(x, y, 3, 3);
   }
@@ -889,8 +900,8 @@ const nearAny = (
 const GRASS_ZONES: GrassZone[] = [
   {
     // Front garden lawn, inside the fence north of the house.
-    // Flower beds, the doorstep approach and the centres of the
-    // garden bushes / broadleaf plants stay clear of tufts.
+    // Flower beds and the centres of the garden bushes /
+    // broadleaf plants stay clear of tufts.
     name: "front garden lawn",
     kind: "lawn",
     count: 420,
@@ -901,7 +912,6 @@ const GRASS_ZONES: GrassZone[] = [
     accept: (x, z) =>
       !inRect(x, z, 12.35, 17.15, 14.05, 16.55) &&
       !inRect(x, z, 21.35, 23.65, 14.05, 16.55) &&
-      !inRect(x, z, 18.85, 20.15, 16.55, 19.0) &&
       !nearAny(x, z, [
         [13.5, 15, 0.72], [16.2, 15.1, 0.72], [18.8, 15, 0.72],
         [21.5, 15.2, 0.72], [12.5, 16.8, 0.58], [15.2, 17.6, 0.58],
@@ -919,8 +929,8 @@ const GRASS_ZONES: GrassZone[] = [
     height: [0.12, 0.22], width: [0.52, 0.66],
     hue: [0.235, 0.285], saturation: [0.3, 0.46], lightness: [0.78, 0.94],
     tilt: 0.045,
+    // The east-west path to the door is cut out globally below.
     accept: (x, z) =>
-      !inRect(x, z, 14.6, 17.1, 20.8, 22.2) && // west doorstep approach
       !nearAny(x, z, [[23, 25.2, 0.62], [14.5, 24.5, 0.45]]),
   },
   {
@@ -1067,7 +1077,7 @@ const GRASS_ZONES: GrassZone[] = [
 function grassExcluded(x: number, z: number): boolean {
   return (
     Math.abs(x) < 1.72 || // north-south dirt path
-    inRect(x, z, -0.5, 17.2, 17.05, 20.55) || // east-west path
+    inRect(x, z, -0.5, 17.2, 19.75, 23.25) || // east-west path to the door
     inRect(x, z, 11.75, 23.75, -13.25, 11.25) || // crop field
     inRect(x, z, -19.75, -6.25, 26.25, 32.75) || // paddy
     inRect(x, z, -5.75, 10.75, 26.25, 34.5) || // south riverbank
@@ -1425,7 +1435,7 @@ export interface World {
   lampBulb: THREE.Mesh;
   windowMat: THREE.MeshStandardMaterial;
   /** House wall/roof/window/door materials. The overhead camera
-   *  looks from the south and the front door faces north, so the
+   *  looks from the south and the front door faces west, so the
    *  game fades these while the player is on the house's north
    *  side, where the house would hide them from the camera. */
   houseMats: THREE.MeshStandardMaterial[];
@@ -2645,11 +2655,11 @@ export function buildWorld(scene: THREE.Scene): World {
   const cap = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.3, 10), pole.material);
   cap.position.y = 3.92;
   lampGroup.add(cap);
-  lampGroup.position.set(2.9, 0, 16.2);
+  lampGroup.position.set(2.9, 0, 18.9);
   group.add(lampGroup);
-  colliders.push({ x: 2.9, z: 16.2, r: 0.1 });
+  colliders.push({ x: 2.9, z: 18.9, r: 0.1 });
   const lampLight = new THREE.PointLight("#ffb84d", 0, 17, 1.6);
-  lampLight.position.set(2.9, 3.6, 16.2);
+  lampLight.position.set(2.9, 3.6, 18.9);
   group.add(lampLight);
 
   // Stars
