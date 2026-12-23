@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.6.3";
+const APP_VERSION = "0.6.4";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -1446,7 +1446,7 @@ export function App() {
                 <li>・捕まえたら「カゴに入れる」か「逃がす」。満杯なら中の虫と入れ替え</li>
                 <li>・カゴの中は時々見る。家の中の図鑑の前で記録するとポイントになる</li>
                 <li>・初記録の種と新しい型はポイントが高い。ボーナスは記録して初めて消費される</li>
-                <li>・道具は家の中のパソコンでTAMOZON注文。来週金曜日にお届けで、玄関前の段ボールを開けて受け取る</li>
+                <li>・道具は家の中のパソコンでTamozon注文。来週金曜日にお届けで、玄関前の段ボールを開けて受け取る</li>
                 <li>・フィールドの「道具」は持っているものだけ。持ち替え用</li>
                 <li>・長網は高く届くが振りが遅く、近すぎる虫は捕れない</li>
               </ul>
@@ -1730,7 +1730,7 @@ export function App() {
         )}
 
         {/* 道具 (field) shows only what is owned, for swapping.
-            TAMOZON (PC indoors) is the net shop: pay now, delivered
+            Tamozon (PC indoors) is the net shop: pay now, delivered
             next Friday. In debug mode everything shows with free
             ownership toggles, and ordering still works so the
             Friday delivery can be checked in-session. */}
@@ -1739,7 +1739,7 @@ export function App() {
             <div
               role="dialog"
               aria-modal="true"
-              aria-label={orderOpen ? "TAMOZON注文画面" : "道具画面"}
+              aria-label={orderOpen ? "Tamozon注文画面" : "道具画面"}
               className={`catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6 ${orderOpen ? "tamazon-shop" : ""}`}
             >
               <div className="shop-header flex items-center justify-between gap-3">
@@ -1749,7 +1749,7 @@ export function App() {
                 >
                   {orderOpen ? (
                     <>
-                      TAMOZON
+                      Tamozon
                       <span className="shop-title-accent" aria-hidden="true" />
                     </>
                   ) : (
@@ -1758,7 +1758,7 @@ export function App() {
                 </h2>
                 <button
                   type="button"
-                  aria-label={orderOpen ? "TAMOZONを閉じる" : "道具画面を閉じる"}
+                  aria-label={orderOpen ? "Tamozonを閉じる" : "道具画面を閉じる"}
                   onClick={closeShop}
                   className="shop-close rounded-xl bg-[#232a4a] px-4 py-2 text-sm font-medium active:bg-[#2c3460]"
                 >
