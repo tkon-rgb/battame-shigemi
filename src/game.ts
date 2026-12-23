@@ -1444,7 +1444,7 @@ export class Game {
   flipStone(): void {
     if (!this.running || this.paused || this.catchSeq || this.debug || this.indoor) return;
     if (!this.equipment.gloves) {
-      this.announceRepeat("gloves-needed", "手袋がいる", 6000);
+      this.announceRepeat("gloves-needed", "石を動かすには手袋がいる", 6000);
       return;
     }
     const stone = this.nearestFlipStone()?.stone;
@@ -1501,7 +1501,7 @@ export class Game {
   flipLog(): void {
     if (!this.running || this.paused || this.catchSeq || this.debug || this.indoor) return;
     if (!this.equipment.gloves) {
-      this.announceRepeat("gloves-needed", "手袋がいる", 6000);
+      this.announceRepeat("gloves-needed", "倒木を動かすには手袋がいる", 6000);
       return;
     }
     const log = this.nearestFlipLog()?.log;
@@ -2127,7 +2127,11 @@ export class Game {
     const nearStone = this.equipment.gloves ? nearStoneRaw : null;
     const nearLog = this.equipment.gloves ? nearLogRaw : null;
     if (!this.equipment.gloves && (nearStoneRaw || nearLogRaw) && this.running) {
-      this.announceRepeat("gloves-needed", "手袋がいる", 12000);
+      this.announceRepeat(
+        "gloves-needed",
+        nearStoneRaw ? "石を動かすには手袋がいる" : "倒木を動かすには手袋がいる",
+        12000,
+      );
     }
     const shakeNow = nearTree !== null;
     if (shakeNow !== this.shakeAvailable) {
