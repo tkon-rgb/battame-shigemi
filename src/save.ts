@@ -84,6 +84,10 @@ export interface Wallet {
    *  on the next Friday evening (v0.6.0); until then the tool or
    *  item cannot be used. */
   orders: PendingOrder[];
+  /** Orders that have arrived at the doorstep as a cardboard box
+   *  but have not been opened yet (v0.6.2). They are not owned
+   *  or equipped until the player opens the box. */
+  delivered: PendingOrder[];
   /** True only on the read that created the wallet for a save that
    *  already had captures: the player starts with the net and a
    *  points grant instead of being sent back to bare hands. */
@@ -105,6 +109,8 @@ interface StoredWallet {
   items: OwnedItems;
   /** Absent in pre-v0.6.0 saves. */
   orders: PendingOrder[];
+  /** Arrived but unopened; absent in pre-v0.6.2 saves. */
+  delivered: PendingOrder[];
 }
 
 /** One insect riding in the cage, with its record points fixed at
@@ -328,16 +334,22 @@ function parseSave(raw: string | null): StoredSave {
       const rawItems = (raw.items ?? {}) as Partial<OwnedItems>;
       const items = emptyOwnedItems();
       for (const id of ITEM_ORDER) items[id] = rawItems[id] === true;
-      const orders: PendingOrder[] = Array.isArray(raw.orders)
-        ? raw.orders.filter(
-            (o): o is PendingOrder =>
-              typeof o === "object" &&
-              o !== null &&
-              ((o.kind === "tool" && (o.id === "net" || o.id === "longnet")) ||
-                (o.kind === "item" &&
-                  ITEM_ORDER.includes(o.id as ItemId))),
-          )
-        : [];
+      const parseOrders = (value: unknown): PendingOrder[] =>
+        Array.isArray(value)
+          ? value.filter(
+              (o): o is PendingOrder =>
+                typeof o === "object" &&
+                o !== null &&
+                ((o.kind === "tool" &&
+                  (o.id === "net" || o.id === "longnet")) ||
+                  (o.kind === "item" &&
+                    ITEM_ORDER.includes(o.id as ItemId))),
+            )
+          : [];
+      const orders = parseOrders(raw.orders);
+      const delivered = parseOrders(
+        (raw as Partial<StoredWallet>).delivered,
+      );
       const ownedTool: ToolId = ownedTools.longnet
         ? "longnet"
         : ownedTools.net
@@ -354,6 +366,7 @@ function parseSave(raw: string | null): StoredSave {
         equippedTool,
         items,
         orders,
+        delivered,
       };
     })();
     const dayOfYear =
@@ -481,6 +494,7 @@ function walletView(
     ownedTools: { ...row.ownedTools },
     items: { ...row.items },
     orders: row.orders.map((o) => ({ ...o })),
+    delivered: row.delivered.map((o) => ({ ...o })),
     justGranted,
     grantPoints,
   };
@@ -574,10 +588,15 @@ export interface SaveStore {
    *  owned or already on order (they arrive together). */
   orderTool(args: { tool: "net" | "longnet" }): { wallet: Wallet };
   orderItem(args: { item: ItemId }): { wallet: Wallet };
-  /** Grant every pending order (Friday delivery). */
+  /** Move every pending order to the doorstep box (Friday
+   *  delivery). Nothing is owned or equipped yet. */
   deliverOrders(): { wallet: Wallet; delivered: string[] };
+  /** Open the doorstep box: grant everything in it, without
+   *  auto-equipping a delivered net / long net. */
+  openDelivery(): { wallet: Wallet; received: string[] };
   /** Sleep in the bed: validates the hour, advances the weekend
-   *  calendar, delivers orders on a Friday wake-up, and saves
+   *  calendar, drops orders in the doorstep box on a Friday
+   *  wake-up (unopened), and saves
    *  the new progress. Throws 「まだ眠くない」 before 22:00 /
    *  after 6:00. */
   sleep(args: {
@@ -709,34 +728,58 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       equippedTool: hasRecords ? "net" : "hand",
       items: emptyOwnedItems(),
       orders: [],
+      delivered: [],
     };
     return { row: save.wallet, justGranted: hasRecords, grantPoints };
   }
 
-  /** Grant every pending order to the wallet; returns the
-   *  delivered names for the 「届いた」 notice. A delivered catch
-   *  tool is equipped (the long net wins when both arrive). */
-  function grantOrders(wallet: StoredWallet): string[] {
-    const delivered: string[] = [];
+  function orderName(order: PendingOrder): string {
+    return order.kind === "tool"
+      ? TOOL_DEFS[order.id as "net" | "longnet"].name
+      : ITEM_DEFS[order.id as ItemId].name;
+  }
+
+  function orderOwned(wallet: StoredWallet, order: PendingOrder): boolean {
+    return order.kind === "tool"
+      ? wallet.ownedTools[order.id as "net" | "longnet"]
+      : wallet.items[order.id as ItemId];
+  }
+
+  /** Friday delivery: pending orders arrive in the cardboard box
+   *  by the door. They stay unowned (and unequipped) until the
+   *  player opens the box (v0.6.2). Returns the arrived names. */
+  function arriveOrders(wallet: StoredWallet): string[] {
+    const arrived: string[] = [];
     for (const order of wallet.orders) {
-      if (order.kind === "tool") {
-        const tool = order.id as "net" | "longnet";
-        if (!wallet.ownedTools[tool]) {
-          wallet.ownedTools[tool] = true;
-          wallet.equippedTool = tool;
-          delivered.push(TOOL_DEFS[tool].name);
-        }
-      } else {
-        const item = order.id as ItemId;
-        if (!wallet.items[item]) {
-          wallet.items[item] = true;
-          delivered.push(ITEM_DEFS[item].name);
-        }
+      const alreadyBoxed = wallet.delivered.some(
+        (o) => o.kind === order.kind && o.id === order.id,
+      );
+      if (!orderOwned(wallet, order) && !alreadyBoxed) {
+        wallet.delivered.push({ ...order });
+        arrived.push(orderName(order));
       }
     }
     wallet.orders = [];
+    return arrived;
+  }
+
+  /** Open the box: grant everything in it. A delivered catch tool
+   *  is NOT auto-equipped; the player swaps to it in the 道具
+   *  screen. Returns the received names. */
+  function grantDelivered(wallet: StoredWallet): string[] {
+    const received: string[] = [];
+    for (const order of wallet.delivered) {
+      if (orderOwned(wallet, order)) continue;
+      if (order.kind === "tool") {
+        wallet.ownedTools[order.id as "net" | "longnet"] = true;
+      } else {
+        wallet.items[order.id as ItemId] = true;
+      }
+      received.push(orderName(order));
+    }
+    wallet.delivered = [];
     syncOwnedTool(wallet);
-    return delivered;
+    return received;
   }
 
   function progressView(save: StoredSave): {
@@ -1058,9 +1101,17 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       ) {
         throw new Error(`${def.name}は配達待ち`);
       }
+      if (
+        wallet.delivered.some(
+          (o) => o.kind === "tool" && o.id === args.tool,
+        )
+      ) {
+        throw new Error(`${def.name}は玄関に届いている`);
+      }
       const netReady =
         wallet.ownedTools.net ||
-        wallet.orders.some((o) => o.kind === "tool" && o.id === "net");
+        wallet.orders.some((o) => o.kind === "tool" && o.id === "net") ||
+        wallet.delivered.some((o) => o.kind === "tool" && o.id === "net");
       if (args.tool === "longnet" && !netReady) {
         throw new Error("先に網");
       }
@@ -1087,10 +1138,20 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       ) {
         throw new Error(`${def.name}は配達待ち`);
       }
+      if (
+        wallet.delivered.some(
+          (o) => o.kind === "item" && o.id === args.item,
+        )
+      ) {
+        throw new Error(`${def.name}は玄関に届いている`);
+      }
       if (def.requires) {
         const ready =
           wallet.items[def.requires] ||
           wallet.orders.some(
+            (o) => o.kind === "item" && o.id === def.requires,
+          ) ||
+          wallet.delivered.some(
             (o) => o.kind === "item" && o.id === def.requires,
           );
         if (!ready) {
@@ -1111,9 +1172,17 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     deliverOrders() {
       const save = load();
       const { row: wallet } = ensureWallet(save);
-      const delivered = grantOrders(wallet);
+      const delivered = arriveOrders(wallet);
       persist(save);
       return { wallet: walletView(wallet), delivered };
+    },
+
+    openDelivery() {
+      const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const received = grantDelivered(wallet);
+      persist(save);
+      return { wallet: walletView(wallet), received };
     },
 
     sleep(args) {
@@ -1123,7 +1192,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       }
       const save = load();
       const { row: wallet } = ensureWallet(save);
-      const delivered = next.fridayDelivery ? grantOrders(wallet) : [];
+      const delivered = next.fridayDelivery ? arriveOrders(wallet) : [];
       save.dayOfYear = next.dayOfYear;
       save.weekday = next.weekday;
       save.clockMin = next.clockMin;
@@ -1142,11 +1211,17 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
         wallet.orders = wallet.orders.filter(
           (o) => !(o.kind === "tool" && o.id === args.tool),
         );
+        wallet.delivered = wallet.delivered.filter(
+          (o) => !(o.kind === "tool" && o.id === args.tool),
+        );
         syncOwnedTool(wallet);
       }
       if (args.item) {
         wallet.items[args.item] = args.owned;
         wallet.orders = wallet.orders.filter(
+          (o) => !(o.kind === "item" && o.id === args.item),
+        );
+        wallet.delivered = wallet.delivered.filter(
           (o) => !(o.kind === "item" && o.id === args.item),
         );
       }
@@ -1225,6 +1300,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
           equippedTool: "hand",
           items: emptyOwnedItems(),
           orders: [],
+          delivered: [],
           justGranted: false,
           grantPoints: 0,
         },

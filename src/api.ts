@@ -35,6 +35,8 @@ export const api = {
     store.orderItem(args),
   deliverOrders: async (_args: Record<string, never>) =>
     store.deliverOrders(),
+  openDelivery: async (_args: Record<string, never>) =>
+    store.openDelivery(),
   sleep: async (args: Parameters<SaveStore["sleep"]>[0]) =>
     store.sleep(args),
   debugSetOwnership: async (

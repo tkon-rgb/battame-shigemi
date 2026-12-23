@@ -59,6 +59,9 @@ export const HOUSE = {
   bedside: { x: 18.55, z: 20.45 },
   pc: { x: 21.2, z: 20.0 },
   zukan: { x: 22.05, z: 22.35 },
+  /** Cardboard delivery box beside the south door (v0.6.0);
+   *  stays there, unopened, until the player opens it (v0.6.2). */
+  deliveryBox: { x: 20.85, z: 25.0 },
 };
 
 export function isInHouse(x: number, z: number): boolean {
@@ -1557,8 +1560,8 @@ export interface World {
   /** Furniture colliders inside the house (bed, desk, bookshelf);
    *  the game collides with these only while indoors. */
   furnitureColliders: Collider[];
-  /** Cardboard delivery box by the door; shown on Friday delivery
-   *  until the player next goes inside / the day moves on. */
+  /** Cardboard delivery box by the door; shown from Friday
+   *  delivery until the player opens it (v0.6.2). */
   deliveryBox: THREE.Group;
   setDeliveryBox: (visible: boolean) => void;
   stars: THREE.Points;
@@ -2710,7 +2713,7 @@ export function buildWorld(scene: THREE.Scene): World {
     deliveryBox, 0.6, 0.05, 0.16, 0, 0.45, 0,
     new THREE.MeshStandardMaterial({ color: "#8a6a42", roughness: 1 }),
   );
-  deliveryBox.position.set(20.85, 0, 25.0);
+  deliveryBox.position.set(HOUSE.deliveryBox.x, 0, HOUSE.deliveryBox.z);
   deliveryBox.rotation.y = 0.35;
   deliveryBox.visible = false;
   group.add(deliveryBox);
@@ -3470,8 +3473,10 @@ export function buildPlayer(): PlayerModel {
     swingArc.add(band);
     swingArcMats.push(mat);
   };
-  addArcBand(1.12, 2.04);
-  addArcBand(1.8, 1.96);
+  // The trace is the plain net's catch band (hoop centre 1.8m
+  // ±0.3m, v0.6.2); setTool scales it for the other tools.
+  addArcBand(1.5, 2.1);
+  addArcBand(1.72, 1.88);
   group.add(swingArc);
   const setTool = (tool: "hand" | "net" | "longnet") => {
     handMesh.visible = tool === "hand";
@@ -3481,7 +3486,8 @@ export function buildPlayer(): PlayerModel {
       .copy(rimCenter)
       .addScaledVector(shaftUnit, tool === "longnet" ? EXT_LEN : 0);
     // The ground sweep trace follows the tool's reach.
-    const arcScale = tool === "hand" ? 0.55 : tool === "longnet" ? 1.16 : 1;
+    const arcScale =
+      tool === "hand" ? 0.64 : tool === "longnet" ? 2.6 / 1.8 : 1;
     swingArc.scale.set(arcScale, 1, arcScale);
   };
   // Drape for the title-screen pose before the first frame update.

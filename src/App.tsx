@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.6.1";
+const APP_VERSION = "0.6.2";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -218,6 +218,7 @@ export function App() {
       boots: wallet.items.boots,
       headlamp: wallet.items.headlamp,
     });
+    gameRef.current?.setDeliveryBox(wallet.delivered.length > 0);
   }, [wallet]);
   const cageQuery = useQuery({
     queryKey: ["cage"],
@@ -339,6 +340,22 @@ export function App() {
     },
   });
 
+  // Open the doorstep box: everything in it is received at once,
+  // but a delivered net / long net is not auto-equipped.
+  const openDeliveryMutation = useMutation({
+    mutationFn: () => api.openDelivery({}),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["wallet"], { wallet: result.wallet });
+      void queryClient.invalidateQueries({ queryKey: ["cage"] });
+      gameRef.current?.setDeliveryBox(false);
+      if (result.received.length > 0) {
+        setMessage(`${result.received.join("、")}を受け取った`);
+        gameRef.current?.audio.ensureContext();
+        gameRef.current?.audio.catchChime();
+      }
+    },
+  });
+
   // Sleep in the bed: the save layer advances the weekend
   // calendar and delivers orders on a Friday wake-up.
   const sleepMutation = useMutation({
@@ -457,7 +474,7 @@ export function App() {
         void queryClient.invalidateQueries({ queryKey: ["cage"] });
         if (result.delivered.length > 0) {
           gameRef.current?.showDeliveryBox();
-          setMessage(`届いた：${result.delivered.join("、")}`);
+          setMessage("玄関に段ボールが届いた");
         }
       });
     };
@@ -558,6 +575,7 @@ export function App() {
         boots: walletRef.current.items.boots,
         headlamp: walletRef.current.items.headlamp,
       });
+      game.setDeliveryBox(walletRef.current.delivered.length > 0);
     }
     return () => {
       game.dispose();
@@ -875,6 +893,7 @@ export function App() {
     if (action === "shake") game.shakeBranch();
     else if (action === "stone") game.flipStone();
     else if (action === "log") game.flipLog();
+    else if (action === "box") openDeliveryMutation.mutate();
     else if (action === "enter") game.enterHouse();
     else if (action === "leave") game.leaveHouse();
     else if (action === "pc") openOrder();
@@ -1427,7 +1446,7 @@ export function App() {
                 <li>・捕まえたら「カゴに入れる」か「逃がす」。満杯なら中の虫と入れ替え</li>
                 <li>・カゴの中は時々見る。家の中の図鑑の前で記録するとポイントになる</li>
                 <li>・初記録の種と新しい型はポイントが高い。ボーナスは記録して初めて消費される</li>
-                <li>・道具は家の中のパソコンで注文。届くのは来週の金曜の夕方（玄関に段ボール）</li>
+                <li>・道具は家の中のパソコンで注文。来週の金曜の夕方に玄関へ段ボールが届くので、開けて受け取る</li>
                 <li>・フィールドの「道具」は持っているものだけ。持ち替え用</li>
                 <li>・長網は高く届くが振りが遅く、近すぎる虫は捕れない</li>
               </ul>
@@ -1631,8 +1650,10 @@ export function App() {
                     <button
                       type="button"
                       aria-label={
-                        shownContext === "enter"
-                          ? "家に入る"
+                        shownContext === "box"
+                          ? "段ボールを開ける"
+                          : shownContext === "enter"
+                            ? "家に入る"
                           : shownContext === "leave"
                             ? "外に出る"
                             : shownContext === "bed"
@@ -1645,8 +1666,10 @@ export function App() {
                       onClick={() => runContext(shownContext)}
                       className="catch-banner-pop control-btn pointer-events-auto absolute bottom-14 right-[5.75rem] whitespace-nowrap rounded-full bg-[#ffb84d] px-4 py-3 text-sm font-bold text-[#2a1e08] shadow-lg active:bg-[#f5a83a] disabled:opacity-60 landscape:bottom-11 landscape:right-[4.75rem] landscape:py-2"
                     >
-                      {shownContext === "enter"
-                        ? "家に入る"
+                      {shownContext === "box"
+                        ? "開ける"
+                        : shownContext === "enter"
+                          ? "家に入る"
                         : shownContext === "leave"
                           ? "外に出る"
                           : shownContext === "bed"
@@ -1779,11 +1802,20 @@ export function App() {
                     wallet?.orders.some(
                       (o) => o.kind === "tool" && o.id === toolId,
                     ) ?? false;
+                  const boxed =
+                    wallet?.delivered.some(
+                      (o) => o.kind === "tool" && o.id === toolId,
+                    ) ?? false;
                   const needsNet =
                     toolId === "longnet" &&
                     !(wallet?.ownedTools.net ?? false) &&
                     !(
                       wallet?.orders.some(
+                        (o) => o.kind === "tool" && o.id === "net",
+                      ) ?? false
+                    ) &&
+                    !(
+                      wallet?.delivered.some(
                         (o) => o.kind === "tool" && o.id === "net",
                       ) ?? false
                     );
@@ -1818,8 +1850,13 @@ export function App() {
                               配達待ち
                             </span>
                           )}
+                          {boxed && (
+                            <span className="ml-2 rounded-full bg-[#a9825a]/35 px-2 py-0.5 text-[11px] font-bold text-[#e8c9a0]">
+                              玄関に届いている
+                            </span>
+                          )}
                         </h4>
-                        {!owned && !pending && (
+                        {!owned && !pending && !boxed && (
                           <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
                             {def.price}ポイント
                           </span>
@@ -1856,7 +1893,7 @@ export function App() {
                           {def.name}に持ち替える
                         </button>
                       )}
-                      {!owned && !pending && orderOpen && (
+                      {!owned && !pending && !boxed && orderOpen && (
                         <button
                           type="button"
                           aria-label={`${def.name}を${def.price}ポイントで注文する`}
@@ -1888,11 +1925,20 @@ export function App() {
                     wallet?.orders.some(
                       (o) => o.kind === "item" && o.id === itemId,
                     ) ?? false;
+                  const boxed =
+                    wallet?.delivered.some(
+                      (o) => o.kind === "item" && o.id === itemId,
+                    ) ?? false;
                   const needsFirst =
                     def.requires != null &&
                     !(wallet?.items[def.requires] ?? false) &&
                     !(
                       wallet?.orders.some(
+                        (o) => o.kind === "item" && o.id === def.requires,
+                      ) ?? false
+                    ) &&
+                    !(
+                      wallet?.delivered.some(
                         (o) => o.kind === "item" && o.id === def.requires,
                       ) ?? false
                     );
@@ -1921,8 +1967,13 @@ export function App() {
                               配達待ち
                             </span>
                           )}
+                          {boxed && (
+                            <span className="ml-2 rounded-full bg-[#a9825a]/35 px-2 py-0.5 text-[11px] font-bold text-[#e8c9a0]">
+                              玄関に届いている
+                            </span>
+                          )}
                         </h4>
-                        {!owned && !pending && (
+                        {!owned && !pending && !boxed && (
                           <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
                             {def.price}ポイント
                           </span>
@@ -1948,7 +1999,7 @@ export function App() {
                           デバッグ：{owned ? "オン" : "オフ"}
                         </button>
                       )}
-                      {!owned && !pending && orderOpen && (
+                      {!owned && !pending && !boxed && orderOpen && (
                           <button
                             type="button"
                             aria-label={`${def.name}を${def.price}ポイントで注文する`}

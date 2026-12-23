@@ -470,7 +470,7 @@ describe("static save store", () => {
     expect(recordOne(store2, "emma", 25).points.recordPoints).toBe(1);
   });
 
-  it("orders tools and equips them on Friday delivery", () => {
+  it("orders tools, receives them by opening the box, without auto-equip", () => {
     const storage = memoryStorage();
     const store = createSaveStore(storage);
     expect(() => store.orderTool({ tool: "net" })).toThrow(
@@ -498,15 +498,38 @@ describe("static save store", () => {
     expect(createSaveStore(storage).getWallet().wallet.orders).toEqual([
       { kind: "tool", id: "net" },
     ]);
+    // Friday delivery only drops the box at the doorstep: not
+    // owned, not equipped, and it survives a reload unopened.
     const delivered = store.deliverOrders();
     expect(delivered.delivered).toEqual(["網"]);
-    const bought = delivered.wallet;
-    expect(bought).toMatchObject({
+    expect(delivered.wallet).toMatchObject({
+      points: 100,
+      ownedTool: "hand",
+      equippedTool: "hand",
+      orders: [],
+      delivered: [{ kind: "tool", id: "net" }],
+    });
+    expect(delivered.wallet.ownedTools.net).toBe(false);
+    expect(() => store.equipTool({ tool: "net" })).toThrow("網は未所持");
+    expect(() => store.orderTool({ tool: "net" })).toThrow(
+      "玄関に届いている",
+    );
+    expect(createSaveStore(storage).getWallet().wallet.delivered).toEqual([
+      { kind: "tool", id: "net" },
+    ]);
+    // Opening the box receives it, still without auto-equipping.
+    const opened = store.openDelivery();
+    expect(opened.received).toEqual(["網"]);
+    expect(opened.wallet).toMatchObject({
       points: 100,
       ownedTool: "net",
-      equippedTool: "net",
+      equippedTool: "hand",
       orders: [],
+      delivered: [],
     });
+    expect(store.equipTool({ tool: "net" }).wallet.equippedTool).toBe(
+      "net",
+    );
     expect(store.equipTool({ tool: "hand" }).wallet.equippedTool).toBe(
       "hand",
     );
@@ -514,6 +537,7 @@ describe("static save store", () => {
       points: 100,
       ownedTool: "net",
       equippedTool: "hand",
+      delivered: [],
     });
   });
 
@@ -670,6 +694,15 @@ describe("static save store", () => {
     expect(() => store.orderItem({ item: "gloves" })).toThrow("配達待ち");
     const delivered = store.deliverOrders();
     expect(delivered.delivered).toHaveLength(7);
+    // In the box, nothing is owned yet.
+    expect(delivered.wallet.items.gloves).toBe(false);
+    expect(delivered.wallet.delivered).toHaveLength(7);
+    expect(() => store.orderItem({ item: "gloves" })).toThrow(
+      "玄関に届いている",
+    );
+    const opened = store.openDelivery();
+    expect(opened.received).toHaveLength(7);
+    expect(opened.wallet.delivered).toEqual([]);
     expect(() => store.orderItem({ item: "gloves" })).toThrow("手袋は所持している");
     // Ownership persists across reload.
     const reloaded = createSaveStore(storage).getWallet().wallet;
@@ -697,6 +730,7 @@ describe("static save store", () => {
     ).toThrow("そのカゴは持っていない");
     store.orderItem({ item: "cage2" });
     store.deliverOrders();
+    store.openDelivery();
     expect(store.getCage()).toMatchObject({ capacity: 5, cageCount: 2 });
 
     // Carnivore in cage 1, small prey in cage 2: no predation.
@@ -733,6 +767,7 @@ describe("static save store", () => {
     seedPoints(storage, store, 10000);
     store.orderItem({ item: "cageExpand" });
     store.deliverOrders();
+    store.openDelivery();
     expect(store.getCage()).toMatchObject({ capacity: 10, cageCount: 1 });
     for (let i = 0; i < 10; i++) catchOne(store, "emma", 25);
     const overflow = recordOne(store, "emma", 25).cageItem;
@@ -1003,16 +1038,26 @@ describe("static save store", () => {
     expect(result.wallet.ownedTools.net).toBe(false);
     result = store.sleep({ dayOfYear: 202, weekday: 1, clockMin: 1400 });
     expect(result.delivered).toEqual([]);
-    // Sunday night: Friday delivery at the doorstep.
+    // Sunday night: Friday delivery at the doorstep, unopened.
     result = store.sleep({ dayOfYear: 203, weekday: 2, clockMin: 1400 });
     expect(result.delivered).toEqual(["網", "手袋"]);
-    expect(result.wallet.ownedTools.net).toBe(true);
-    expect(result.wallet.equippedTool).toBe("net");
-    expect(result.wallet.items.gloves).toBe(true);
+    expect(result.wallet.ownedTools.net).toBe(false);
+    expect(result.wallet.equippedTool).toBe("hand");
+    expect(result.wallet.items.gloves).toBe(false);
     expect(result.wallet.orders).toEqual([]);
-    // Persisted across reload.
+    expect(result.wallet.delivered).toEqual([
+      { kind: "tool", id: "net" },
+      { kind: "item", id: "gloves" },
+    ]);
+    // The unopened box persists across reload; opening receives
+    // both at once, without auto-equipping the net.
     const reloaded = createSaveStore(storage);
-    expect(reloaded.getWallet().wallet.ownedTools.net).toBe(true);
+    expect(reloaded.getWallet().wallet.delivered).toHaveLength(2);
+    const opened = reloaded.openDelivery();
+    expect(opened.received).toEqual(["網", "手袋"]);
+    expect(opened.wallet.ownedTools.net).toBe(true);
+    expect(opened.wallet.equippedTool).toBe("hand");
+    expect(opened.wallet.items.gloves).toBe(true);
     expect(reloaded.getProgress()).toMatchObject({
       dayOfYear: 208,
       weekday: 0,
@@ -1034,12 +1079,20 @@ describe("static save store", () => {
     expect(ordered.ownedTools.net).toBe(false);
     const delivered = store.deliverOrders();
     expect(delivered.delivered).toEqual(["網"]);
-    expect(delivered.wallet.ownedTools.net).toBe(true);
+    expect(delivered.wallet.ownedTools.net).toBe(false);
+    expect(delivered.wallet.delivered).toEqual([
+      { kind: "tool", id: "net" },
+    ]);
+    const opened = store.openDelivery();
+    expect(opened.received).toEqual(["網"]);
+    expect(opened.wallet.ownedTools.net).toBe(true);
+    expect(opened.wallet.equippedTool).toBe("hand");
     expect(storage.data.get(SAVE_KEY)).toBe(before);
     store.setProgress({ debugMode: false });
     const wallet = store.getWallet().wallet;
     expect(wallet.ownedTools.net).toBe(false);
     expect(wallet.orders).toEqual([]);
+    expect(wallet.delivered).toEqual([]);
     expect(wallet.points).toBe(0);
   });
 

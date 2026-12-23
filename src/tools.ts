@@ -18,12 +18,15 @@ export interface ToolDef {
   name: string;
   /** Points to buy; 0 for the hand you start with. */
   price: number;
-  /** Horizontal catch range in meters. */
+  /** Farthest horizontal distance the tool can take, meters.
+   *  For the nets this is the hoop-centre distance plus the rim
+   *  radius, so the band matches where the hoop actually passes
+   *  (see the measured centres on the net definitions). */
   reach: number;
-  /** Closest horizontal distance the tool can take, meters. Only
-   *  the long net has one: its hoop sweeps well out from the body,
-   *  so an insect right at your feet is inside the shaft, not the
-   *  net — step back, or switch to the plain net / hand. */
+  /** Closest horizontal distance the tool can take, meters: the
+   *  hoop-centre distance minus the rim radius. Inside it the
+   *  hoop sweeps past the insect — step back, or switch to a
+   *  shorter tool. */
   minReach: number;
   /** Half-angle of the forward catch cone, radians. */
   cone: number;
@@ -70,8 +73,13 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
     tier: 1,
     name: "網",
     price: 300,
-    reach: 2.05,
-    minReach: 0.85,
+    // Hoop centre crosses the front at ~1.8m (measured from the
+    // swing pose); the band is centre ±0.3m (rim radius 0.27m).
+    // The old 0.85-2.05m band sat inside the hoop's path, so an
+    // insect the hoop visibly touched was missed while a nearer
+    // one the hoop overshot was caught (2026-12-23 report).
+    reach: 2.1,
+    minReach: 1.5,
     cone: 0.55,
     maxHeight: 1.6,
     swingDur: 0.78,
@@ -88,8 +96,11 @@ export const TOOL_DEFS: Record<ToolId, ToolDef> = {
     tier: 2,
     name: "長網",
     price: 2250,
-    reach: 2.35,
-    minReach: 1.35,
+    // Hoop centre crosses the front at ~2.6m on the extended
+    // shaft; band is centre ±0.3m. The old 1.35-2.35m band lay
+    // entirely inside the hoop's path (2026-12-23 report).
+    reach: 2.9,
+    minReach: 2.3,
     cone: 0.55,
     maxHeight: 2.9,
     swingDur: 1.18,

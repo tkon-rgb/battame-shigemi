@@ -55,9 +55,11 @@ export interface CatchResult {
 }
 
 /** The one contextual action offered above the catch button.
- *  Outdoors: enter the house, or shake/flip. Indoors: bed (sleep),
- *  PC (net shop), bookshelf (record), or leave. */
+ *  Outdoors: open the delivery box, enter the house, or
+ *  shake/flip. Indoors: bed (sleep), PC (net shop), bookshelf
+ *  (record), or leave. */
 export type ContextAction =
+  | "box"
   | "enter"
   | "leave"
   | "bed"
@@ -98,7 +100,7 @@ export interface GameEvents {
   onSeasonWrap: () => void;
   /** Time reached a Friday without sleeping: the debug 翌週へ
    *  skip, or the clock rolling past Thursday midnight. Pending
-   *  net-shop orders arrive (box + 「届いた」 notice). */
+   *  net-shop orders arrive in the doorstep box, unopened. */
   onFridayDelivery: () => void;
   /**
    * The contextual action to offer above the catch button:
@@ -192,7 +194,9 @@ const DOOR_FACING = 0; // south
  * Net swing: a horizontal sweep (薙ぎ払い), not an overhead chop. The net
  * is cocked out to one side, then body twist + shoulder yaw carry the rim
  * in a wide arc across the front at roughly constant height (rim angle
- * +87° -> -64° around the player, radius ~1.8, height ~0.5), finishing
+ * +87° -> -64° around the player, hoop-centre radius ~1.8m on the
+ * plain net and ~2.6m on the long net — the catch bands in tools.ts
+ * are centred on those radii, v0.6.2), finishing
  * across the body on the other side. The catch resolves as the rim
  * crosses the front (t = 0.5), matching the forward catch cone.
  */
@@ -752,6 +756,8 @@ export class Game {
     boots: false,
     headlamp: false,
   };
+  /** An unopened delivery box is waiting by the door. */
+  private deliveryBoxWaiting = false;
   private contextAction: ContextAction | null = null;
   private contextAlt: ContextAction | null = null;
   private indoorReported = false;
@@ -1042,8 +1048,15 @@ export class Game {
     return this.indoor;
   }
 
+  /** Show/hide the doorstep box to match the save's unopened
+   *  deliveries; the 「開ける」 context action follows it. */
+  setDeliveryBox(waiting: boolean): void {
+    this.deliveryBoxWaiting = waiting;
+    this.world.setDeliveryBox(waiting);
+  }
+
   showDeliveryBox(): void {
-    this.world.setDeliveryBox(true);
+    this.setDeliveryBox(true);
   }
 
   /** Current calendar state, for the sleep call. */
@@ -1066,7 +1079,6 @@ export class Game {
     this.lookPitch = -0.06;
     this.player.group.position.copy(this.playerPos);
     this.player.group.rotation.y = this.facing;
-    this.world.setDeliveryBox(false);
     this.updateCamera(1);
   }
 
@@ -1132,7 +1144,7 @@ export class Game {
         if (insect.species.escape?.nightRest) this.placeInsect(insect);
       }
     }
-    this.world.setDeliveryBox(result.delivered.length > 0);
+    if (result.delivered.length > 0) this.setDeliveryBox(true);
     this.updateEnvironment(0);
     this.updateHeadlamp();
     this.updateCamera(1);
@@ -1148,7 +1160,7 @@ export class Game {
       result.dayOfYear > before;
     if (result.delivered.length > 0) {
       this.events.onMessage(
-        `届いた：${result.delivered.join("、")}` +
+        "玄関に段ボールが届いた" +
           (monthChanged ? `。${monthDay(result.dayOfYear).month}月になった` : ""),
       );
     } else if (result.fridayDelivery) {
@@ -2185,8 +2197,16 @@ export class Game {
           this.playerPos.x - DOORSTEP.x,
           this.playerPos.z - DOORSTEP.z,
         ) < 2.3;
-      action = atDoor ? "enter" : fieldAction;
-      alt = atDoor ? fieldAction : null;
+      const atBox =
+        this.deliveryBoxWaiting &&
+        Math.hypot(
+          this.playerPos.x - HOUSE.deliveryBox.x,
+          this.playerPos.z - HOUSE.deliveryBox.z,
+        ) < 1.25;
+      // The unopened box wins over entering when the player is
+      // standing at it; entering is the runner-up.
+      action = atBox ? "box" : atDoor ? "enter" : fieldAction;
+      alt = atBox ? (atDoor ? "enter" : fieldAction) : atDoor ? fieldAction : null;
     }
     if (
       action !== this.contextAction ||
@@ -2813,7 +2833,7 @@ export class Game {
         (insect) =>
           this.heightAboveGround(insect) > def.maxHeight &&
           insect.opacity > 0.4 &&
-          Math.hypot(insect.pos.x - this.playerPos.x, insect.pos.z - this.playerPos.z) < 2.7,
+          Math.hypot(insect.pos.x - this.playerPos.x, insect.pos.z - this.playerPos.z) < def.reach + 0.4,
       );
       if (highInsect) {
         const cicada = highInsect.species.bodyShape === "cicada";
