@@ -2233,14 +2233,38 @@ function soilMoundGeometry(
  * whole spread near the old card triangle count, in the same
  * two instanced draw calls.
  */
+/**
+ * Blade ribbons carry straight-up normals so a tuft lights
+ * like the ground it grows from, whichever way each blade
+ * faces. Three's double-sided lighting flips the normal on
+ * back faces, which turned half the blades' normals to point
+ * at the ground: no sun, no sky light, and the dark root
+ * colour crushed to black for the lower half of every tuft
+ * seen from the wrong side (v0.7.4 player report). Keep the
+ * authored normal on both faces instead.
+ */
+function keepBladeNormalsUp(shader: { fragmentShader: string }): void {
+  shader.fragmentShader = shader.fragmentShader.replace(
+    "#include <normal_fragment_begin>",
+    [
+      "float faceDirection = 1.0;",
+      "vec3 normal = normalize( vNormal );",
+      "vec3 nonPerturbedNormal = normal;",
+    ].join("\n"),
+  );
+}
+
 function grassTuftGeometry(kind: "lawn" | "weed"): THREE.BufferGeometry {
   const rand = seededRandom(kind === "lawn" ? 0x1a44 : 0x9eed);
   const positions: number[] = [];
   const normals: number[] = [];
   const colors: number[] = [];
   const indices: number[] = [];
-  const root = new THREE.Color(kind === "lawn" ? "#2c4a22" : "#2e4d24");
-  const mid = new THREE.Color(kind === "lawn" ? "#4c7534" : "#557c38");
+  // Roots stay a step darker than the tips for depth, but
+  // clearly green: the old near-black roots read as burnt
+  // stumps in first person even where the light reached them.
+  const root = new THREE.Color(kind === "lawn" ? "#406631" : "#456b33");
+  const mid = new THREE.Color(kind === "lawn" ? "#57803c" : "#5f8740");
   const tip = new THREE.Color(kind === "lawn" ? "#7ba352" : "#86ad58");
   const c = new THREE.Color();
 
@@ -3253,6 +3277,7 @@ export function buildWorld(scene: THREE.Scene): World {
     side: THREE.DoubleSide,
   });
   grassMat.onBeforeCompile = (shader) => {
+    keepBladeNormalsUp(shader);
     shader.uniforms.uGrassTime = grassTime;
     shader.vertexShader = `uniform float uGrassTime;\n${shader.vertexShader}`.replace(
       "#include <begin_vertex>",
@@ -3273,7 +3298,7 @@ export function buildWorld(scene: THREE.Scene): World {
       }`,
     );
   };
-  grassMat.customProgramCacheKey = () => "crossed-card-grass-wind";
+  grassMat.customProgramCacheKey = () => "grass-wind-up-normals";
   const grassMeshes: Record<"lawn" | "weed", THREE.InstancedMesh> = {
     lawn: new THREE.InstancedMesh(
       grassTuftGeometry("lawn"),
@@ -3424,6 +3449,9 @@ export function buildWorld(scene: THREE.Scene): World {
     vertexColors: true,
     side: THREE.DoubleSide,
   });
+  // Same up-normalled ribbons as the grass blades.
+  plumeMat.onBeforeCompile = (shader) => keepBladeNormalsUp(shader);
+  plumeMat.customProgramCacheKey = () => "susuki-plume-up-normals";
   const stalkGeo = new THREE.CylinderGeometry(0.007, 0.015, 0.8, 5);
   stalkGeo.translate(0, 0.4, 0);
   const stalkMat = new THREE.MeshStandardMaterial({
@@ -3952,9 +3980,9 @@ export function buildWorld(scene: THREE.Scene): World {
         // the autumn material tint multiplies through to gold
         // instead of being cancelled by a saturated green
         // instance colour (v0.7.3: rice never ripened).
-        const cr = 0.16 + t * 0.34;
-        const cg = 0.3 + t * 0.36;
-        const cb = 0.1 + t * 0.16;
+        const cr = 0.19 + t * 0.31;
+        const cg = 0.35 + t * 0.31;
+        const cb = 0.12 + t * 0.14;
         colors.push(cr, cg, cb, cr, cg, cb);
       }
       for (let s = 0; s < segs; s++) {
