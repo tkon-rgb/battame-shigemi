@@ -682,13 +682,13 @@ function phaseLabel(minutes: number, dayOfYear: number): string {
  * as the middle of the night.
  */
 const SKY_KEYS: { e: number; sky: string; fog: string; sun: string; sunI: number; hemiI: number }[] = [
-  { e: -0.45, sky: "#0d1329", fog: "#111831", sun: "#8fb0ff", sunI: 0.16, hemiI: 0.3 },
-  { e: -0.18, sky: "#141a33", fog: "#18203e", sun: "#8fb0ff", sunI: 0.18, hemiI: 0.32 },
+  { e: -0.45, sky: "#0d1329", fog: "#111831", sun: "#8fb0ff", sunI: 0.2, hemiI: 0.38 },
+  { e: -0.18, sky: "#141a33", fog: "#18203e", sun: "#8fb0ff", sunI: 0.22, hemiI: 0.4 },
   { e: -0.06, sky: "#3d4472", fog: "#434a76", sun: "#c98a7a", sunI: 0.35, hemiI: 0.55 },
-  { e: 0, sky: "#e89a6d", fog: "#dfa37e", sun: "#ff9a5c", sunI: 0.9, hemiI: 0.85 },
-  { e: 0.12, sky: "#a8bfd0", fog: "#c2c4ae", sun: "#ffd9a0", sunI: 1.75, hemiI: 1.15 },
-  { e: 0.35, sky: "#87b5d9", fog: "#b5cdd6", sun: "#fff0d0", sunI: 2.3, hemiI: 1.35 },
-  { e: 0.8, sky: "#6fa8d8", fog: "#aecfdd", sun: "#fff6e0", sunI: 2.55, hemiI: 1.45 },
+  { e: 0, sky: "#e89a6d", fog: "#dfa37e", sun: "#ff9a5c", sunI: 1.05, hemiI: 0.7 },
+  { e: 0.12, sky: "#a8bfd0", fog: "#c2c4ae", sun: "#ffd9a0", sunI: 1.85, hemiI: 0.98 },
+  { e: 0.35, sky: "#87b5d9", fog: "#b5cdd6", sun: "#fff0d0", sunI: 2.45, hemiI: 1.06 },
+  { e: 0.8, sky: "#6fa8d8", fog: "#aecfdd", sun: "#fff6e0", sunI: 2.7, hemiI: 1.14 },
 ];
 
 export class Game {
@@ -2257,14 +2257,26 @@ export class Game {
     this.world.setSusukiGrowth(growRaw * growRaw * (3 - 2 * growRaw));
     // Leaf materials in world.ts order: instanced leaf
     // clusters (white base, colour per instance), the trimmed
-    // hedge, broadleaf leaves, kudzu leaves and crop leaves.
-    // The hedge is clipped evergreen-ish, so it tints least.
-    const leafBase = ["#ffffff", "#47703a", "#ffffff", "#ffffff", "#ffffff"];
-    const leafAutumn = ["#d99a55", "#5d6634", "#d99a55", "#c98a4a", "#d9b055"];
+    // hedge, broadleaf leaves, kudzu leaves, crop leaves,
+    // bamboo leaves and rice leaves. The hedge and the bamboo
+    // are evergreen-ish, so they tint least; the rice ripens
+    // gold, so it tints most.
+    const leafBase = [
+      "#ffffff", "#47703a", "#ffffff", "#ffffff",
+      "#ffffff", "#ffffff", "#ffffff",
+    ];
+    const leafAutumn = [
+      "#d99a55", "#5d6634", "#d99a55", "#c98a4a",
+      "#d9b055", "#b9a95e", "#e0aa4e",
+    ];
+    const leafTintAmt = [0.55, 0.4, 0.55, 0.55, 0.55, 0.28, 0.85];
     tint.leaves.forEach((mat, i) => {
       mat.color
         .set(leafBase[i] as string)
-        .lerp(new THREE.Color(leafAutumn[i] as string), autumn * (i === 1 ? 0.4 : 0.55));
+        .lerp(
+          new THREE.Color(leafAutumn[i] as string),
+          autumn * (leafTintAmt[i] as number),
+        );
     });
     let a = SKY_KEYS[0] as (typeof SKY_KEYS)[number];
     let b = SKY_KEYS[SKY_KEYS.length - 1] as (typeof SKY_KEYS)[number];
@@ -2326,7 +2338,7 @@ export class Game {
     // fades to a whisper at night so the dark stays dark and the
     // headlamp still does the work there.
     const daylight = THREE.MathUtils.smoothstep(elevation, -0.03, 0.22);
-    this.world.fill.intensity = 0.07 + daylight * 0.68;
+    this.world.fill.intensity = 0.05 + daylight * 0.4;
     this.world.fill.color.copy(this.world.hemi.color);
     this.world.fill.position.set(
       this.playerPos.x - Math.cos(sunAngle) * 40,
@@ -2338,14 +2350,14 @@ export class Game {
     const fog = this.scene.fog as THREE.Fog;
     fog.near = THREE.MathUtils.lerp(68, 42, night);
     fog.far = THREE.MathUtils.lerp(175, 125, night);
-    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.12, 1.02, night);
+    this.renderer.toneMappingExposure = THREE.MathUtils.lerp(1.06, 1.0, night);
     this.world.lampLight.intensity = night * 55;
     (this.world.lampBulb.material as THREE.MeshStandardMaterial).emissiveIntensity = night * 2.4;
     this.world.windowMat.emissiveIntensity = night * 1.6;
     (this.world.stars.material as THREE.PointsMaterial).opacity = night * 0.9;
     this.world.waterMat.color
       .copy(lerpColor(a.sky, b.sky))
-      .lerp(new THREE.Color("#9fc4d4"), 0.45);
+      .lerp(new THREE.Color("#86a8b2"), 0.62);
   }
 
   /**
@@ -2386,13 +2398,13 @@ export class Game {
     // No headlamp owned, no light: the night stays dark apart
     // from the street lamp and moonlight.
     const lampOn = this.equipment.headlamp ? 1 : 0;
-    this.headlamp.intensity = night * 60 * lampOn;
+    this.headlamp.intensity = night * 52 * lampOn;
     this.headlampGlow.position.set(
       this.playerPos.x,
       this.playerPos.y + 1.3,
       this.playerPos.z,
     );
-    this.headlampGlow.intensity = night * 9 * lampOn;
+    this.headlampGlow.intensity = night * 7 * lampOn;
   }
 
   private updatePlayer(dt: number): void {
