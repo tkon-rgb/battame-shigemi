@@ -1577,9 +1577,9 @@ export interface World {
   tint: {
     ground: THREE.MeshStandardMaterial;
     grass: THREE.MeshStandardMaterial;
+    /** Leaf-cluster, trimmed-hedge, broadleaf and kudzu-leaf
+     *  materials, in that order (game.ts tints them by index). */
     leaves: THREE.MeshStandardMaterial[];
-    bushes: THREE.MeshStandardMaterial[];
-    hedge: THREE.MeshStandardMaterial;
   };
   /** Advance the grass wind sway (elapsed seconds). */
   updateGrass: (elapsedSeconds: number) => void;
@@ -1739,9 +1739,164 @@ export function buildWorld(scene: THREE.Scene): World {
   }
 
   const trunkMat = new THREE.MeshStandardMaterial({ color: "#7d5f42", roughness: 1, flatShading: true });
-  const leafMats = ["#4d7038", "#5c8143", "#436633"].map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, flatShading: true }),
-  );
+
+  // Diorama vegetation (v0.6.9): every tree, bush and hedge
+  // segment in the satoyama uses the build prototyped at the
+  // house corner. The recorded perch surfaces, colliders and
+  // blob envelopes are unchanged — each old blob is subdivided
+  // into a cluster of smaller, uneven leaf masses inside the
+  // same envelope, darker toward the middle and lighter on top,
+  // so insects sit exactly where they did. Clusters and
+  // branches are instanced throughout: one pair of draw calls
+  // per shakeable tree (the canopy has to move with the shake),
+  // and single batched meshes for everything static (all
+  // bushes, the far-shore trees, the backdrop forest), so the
+  // whole map is not heavier than the blobs it replaces.
+  // Distant foliage (far shore, backdrop) uses a coarser
+  // cluster geometry and fewer satellites per blob.
+  const dioramaLeafMat = new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    roughness: 1,
+    flatShading: true,
+  });
+  const makeLeafClusterGeo = (detail: number): THREE.BufferGeometry => {
+    const geo = new THREE.IcosahedronGeometry(1, detail);
+    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+    const v = new THREE.Vector3();
+    for (let i = 0; i < pos.count; i++) {
+      v.fromBufferAttribute(pos, i);
+      // Hash of the rounded direction: duplicated vertices of the
+      // non-indexed polyhedron displace identically, so no cracks.
+      const key = `${v.x.toFixed(3)},${v.y.toFixed(3)},${v.z.toFixed(3)}`;
+      let h = 0;
+      for (let k = 0; k < key.length; k++) h = (h * 31 + key.charCodeAt(k)) >>> 0;
+      const jitter = 0.9 + ((h % 1000) / 1000) * 0.2;
+      v.multiplyScalar(jitter);
+      pos.setXYZ(i, v.x, v.y, v.z);
+    }
+    geo.computeVertexNormals();
+    return geo;
+  };
+  const leafClusterGeo = makeLeafClusterGeo(1);
+  const leafClusterGeoFar = makeLeafClusterGeo(0);
+  // Unit branch: origin at the thick end, tip at y=1, tapering.
+  const dioramaBranchGeo = new THREE.CylinderGeometry(0.42, 1, 1, 6);
+  dioramaBranchGeo.translate(0, 0.5, 0);
+
+  interface LeafCluster {
+    x: number; y: number; z: number;
+    sx: number; sy: number; sz: number;
+    rotY: number;
+    color: THREE.Color;
+  }
+  interface BranchSeg {
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    radius: number;
+  }
+  const clusterColor = new THREE.Color();
+  /** Subdivide one old foliage blob (centre + radius) into uneven
+   *  leaf clusters inside the same envelope. `hue` is the plant's
+   *  own base hue so each tree/bush reads slightly different.
+   *  Distant plants pass fewer `sats`; the backdrop forest also
+   *  lifts the lightness a little so the ridge stays hazier than
+   *  the playable trees, and kudzu mounds pass `flatten` < 1. */
+  const addLeafClusters = (
+    list: LeafCluster[],
+    cx: number, cy: number, cz: number,
+    r: number,
+    hue: number,
+    sats = 6,
+    lightBoost = 0,
+    flatten = 1,
+  ) => {
+    // Dark core first, then satellites around it.
+    clusterColor.setHSL(hue, 0.45, 0.14 + lightBoost + Math.random() * 0.025);
+    list.push({
+      x: cx, y: cy, z: cz,
+      sx: r * 0.74, sy: r * 0.66 * flatten, sz: r * 0.74,
+      rotY: Math.random() * Math.PI,
+      color: clusterColor.clone(),
+    });
+    for (let i = 0; i < sats; i++) {
+      const angle = (i / sats) * Math.PI * 2 + Math.random() * 0.7;
+      const lift = (Math.random() - 0.35) * 0.85; // -0.3..0.55 of r
+      const dist = r * (0.34 + Math.random() * 0.13);
+      const sr = r * (0.48 + Math.random() * 0.16);
+      const topness = Math.min(1, Math.max(0, lift + 0.35));
+      clusterColor.setHSL(
+        hue + (Math.random() - 0.5) * 0.025,
+        0.42 + Math.random() * 0.12,
+        0.16 + lightBoost + topness * 0.08 + Math.random() * 0.03,
+      );
+      list.push({
+        x: cx + Math.cos(angle) * dist,
+        y: cy + lift * r * flatten,
+        z: cz + Math.sin(angle) * dist,
+        sx: sr * (0.9 + Math.random() * 0.35),
+        sy: sr * (0.66 + Math.random() * 0.22) * flatten,
+        sz: sr * (0.9 + Math.random() * 0.35),
+        rotY: Math.random() * Math.PI,
+        color: clusterColor.clone(),
+      });
+    }
+  };
+  const buildClusterMesh = (
+    list: LeafCluster[],
+    geo: THREE.BufferGeometry = leafClusterGeo,
+    shadow = true,
+  ): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(geo, dioramaLeafMat, list.length);
+    const d = new THREE.Object3D();
+    list.forEach((c, i) => {
+      d.position.set(c.x, c.y, c.z);
+      d.rotation.set(0, c.rotY, 0);
+      d.scale.set(c.sx, c.sy, c.sz);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      mesh.setColorAt(i, c.color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = shadow;
+    mesh.receiveShadow = shadow;
+    return mesh;
+  };
+  const buildBranchMesh = (
+    list: BranchSeg[],
+    mat: THREE.Material,
+  ): THREE.InstancedMesh => {
+    const mesh = new THREE.InstancedMesh(dioramaBranchGeo, mat, list.length);
+    const d = new THREE.Object3D();
+    const dir = new THREE.Vector3();
+    const up = new THREE.Vector3(0, 1, 0);
+    list.forEach((b, i) => {
+      dir.subVectors(b.to, b.from);
+      const len = dir.length();
+      d.position.copy(b.from);
+      d.quaternion.setFromUnitVectors(up, dir.normalize());
+      d.scale.set(b.radius, len, b.radius);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    mesh.castShadow = true;
+    return mesh;
+  };
+  // Plants that get a ring of undergrowth tufts at their feet
+  // (built after the hedge, below). `h` is the tuft height
+  // range: kept low in the garden, taller in the forest.
+  const undergrowthPlants: {
+    x: number; z: number; r0: number; r1: number; n: number;
+    h: readonly [number, number];
+  }[] = [];
+  // Far-shore trees never move and are never shaken, so their
+  // trunks / clusters / branches are collected in world space
+  // and instanced once (three draw calls for all of them)
+  // instead of a group per tree.
+  const farClusters: LeafCluster[] = [];
+  const farBranches: BranchSeg[] = [];
+  const farTrunks: { x: number; y: number; z: number; scale: number; rotY: number }[] = [];
   const addTree = (
     x: number,
     z: number,
@@ -1752,25 +1907,39 @@ export function buildWorld(scene: THREE.Scene): World {
     // mountain slope); far-shore trees pass their bank height.
     baseY = terrainHeight(x, z),
   ) => {
-    const tree = new THREE.Group();
-    const trunk = new THREE.Mesh(new THREE.CylinderGeometry(0.16 * scale, 0.26 * scale, 3.0 * scale, 7), trunkMat);
-    trunk.position.y = 1.5 * scale;
-    trunk.castShadow = true;
-    tree.add(trunk);
     const rotY = Math.random() * Math.PI * 2;
+    const hue = 0.252 + Math.random() * 0.035;
+    const clusters: LeafCluster[] = [];
+    const branches: BranchSeg[] = [];
+    // Root flare: five roots gripping the ground, tops below
+    // the lowest cicada perch (0.6m).
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + Math.random() * 0.5;
+      branches.push({
+        from: new THREE.Vector3(0, 0.44 * scale, 0),
+        to: new THREE.Vector3(
+          Math.cos(a) * 0.52 * scale,
+          -0.04 * scale,
+          Math.sin(a) * 0.52 * scale,
+        ),
+        radius: 0.085 * scale,
+      });
+    }
     const blobs = 3 + Math.floor(Math.random() * 2);
     for (let i = 0; i < blobs; i++) {
       const r = (1.25 - i * 0.18) * scale;
-      const blob = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(r, 1),
-        leafMats[Math.floor(Math.random() * leafMats.length)] as THREE.Material,
-      );
       const lx = (Math.random() - 0.5) * 1.1 * scale;
       const ly = (3.25 + i * 0.75) * scale;
       const lz = (Math.random() - 0.5) * 1.1 * scale;
-      blob.position.set(lx, ly, lz);
-      blob.castShadow = true;
-      tree.add(blob);
+      // Far-shore canopies get fewer satellites per blob; they
+      // are only ever seen across the river.
+      addLeafClusters(clusters, lx, ly, lz, r, hue, collide ? 6 : 4);
+      // A branch from the upper trunk into each canopy mass.
+      branches.push({
+        from: new THREE.Vector3(0, (1.95 + i * 0.32) * scale, 0),
+        to: new THREE.Vector3(lx * 0.82, ly - r * 0.32, lz * 0.82),
+        radius: (0.1 - i * 0.014) * scale,
+      });
       if (record) {
         // Canopy surface in world space (tree rotation applied), so
         // canopy insects sit on these leaves, not beside them.
@@ -1786,16 +1955,64 @@ export function buildWorld(scene: THREE.Scene): World {
         });
       }
     }
+    if (!collide) {
+      // Bake the tree transform into the batched lists.
+      const cos = Math.cos(rotY);
+      const sin = Math.sin(rotY);
+      for (const c of clusters) {
+        farClusters.push({
+          ...c,
+          x: x + c.x * cos + c.z * sin,
+          y: baseY + c.y,
+          z: z - c.x * sin + c.z * cos,
+          rotY: c.rotY + rotY,
+        });
+      }
+      for (const b of branches) {
+        const bake = (p: THREE.Vector3) =>
+          new THREE.Vector3(
+            x + p.x * cos + p.z * sin,
+            baseY + p.y,
+            z - p.x * sin + p.z * cos,
+          );
+        farBranches.push({ from: bake(b.from), to: bake(b.to), radius: b.radius });
+      }
+      farTrunks.push({ x, y: baseY, z, scale, rotY });
+      return;
+    }
+    const tree = new THREE.Group();
+    // The trunk is a little thicker and nine-sided than the old
+    // blob-era one, but stays inside the cicada anchor radius
+    // (old surface + 0.04) so trunk singers are not swallowed;
+    // the root flare carries the "thick trunk" read instead.
+    const trunk = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.185 * scale, 0.29 * scale, 3.0 * scale, 9),
+      trunkMat,
+    );
+    trunk.position.y = 1.5 * scale;
+    trunk.castShadow = true;
+    tree.add(trunk);
+    // Inside the tree group, so the shake animation moves the
+    // canopy and branches with the trunk.
+    tree.add(buildClusterMesh(clusters));
+    tree.add(buildBranchMesh(branches, trunkMat));
     tree.position.set(x, baseY, z);
     tree.rotation.y = rotY;
     group.add(tree);
-    if (collide) {
-      // The trunk itself (base radius 0.26 * scale), not the canopy:
-      // a fatter collider sealed the visible gaps between trunks in
-      // the mountain rows.
-      colliders.push({ x, z, r: 0.27 * scale });
-      trees.push({ group: tree, x, z, scale });
-    }
+    // The trunk itself (base radius 0.26 * scale), not the canopy:
+    // a fatter collider sealed the visible gaps between trunks in
+    // the mountain rows.
+    colliders.push({ x, z, r: 0.27 * scale });
+    trees.push({ group: tree, x, z, scale });
+    // The two garden trees keep the prototype's dense, low
+    // ring; forest trees get a sparser, taller one.
+    const garden = x >= 14 && z >= 12;
+    undergrowthPlants.push({
+      x, z,
+      r0: 0.45 * scale, r1: (garden ? 1.1 : 0.95) * scale,
+      n: garden ? 26 : 6,
+      h: garden ? [0.16, 0.32] : [0.2, 0.42],
+    });
   };
   // Mountain forest, north: rows of trees up the walkable slope —
   // the old forest row, then two more inside the deep forest the
@@ -1814,27 +2031,28 @@ export function buildWorld(scene: THREE.Scene): World {
       addTree(tx, rowZ + (Math.random() - 0.5) * 1.4, 1.25 + Math.random() * 0.5);
     }
   }
-  for (const spot of TREE_SPOTS) addTree(spot.x, spot.z, spot.scale, true, true);
+  for (const spot of TREE_SPOTS) {
+    addTree(spot.x, spot.z, spot.scale, true, true, terrainHeight(spot.x, spot.z));
+  }
   addTree(-5.5, -18.5, 0.9);
   addTree(6.5, -17, 0.95);
-  // Backdrop forest on the mountain behind the tree line: instanced
-  // trunks and canopy blobs (two draw calls for the whole ridge),
-  // standing on the mountain mesh. The first trees form the dense
-  // tree line at the top of the walkable slope.
+  // Backdrop forest on the mountain behind the tree line:
+  // instanced trunks and leaf clusters (a few draw calls for
+  // the whole ridge), standing on the mountain mesh. The first
+  // trees form the dense tree line at the top of the walkable
+  // slope; those are close enough to read, so they also get
+  // root flares and branches. The rest are pure backdrop:
+  // coarser cluster geometry, three satellites per canopy
+  // mass, no shadows, and a slightly lifted lightness so the
+  // ridge stays hazier than the playable forest.
   {
     const backdropCount = 178;
-    const trunkGeo = new THREE.CylinderGeometry(0.16, 0.26, 3.0, 6);
+    const trunkGeo = new THREE.CylinderGeometry(0.185, 0.29, 3.0, 7);
     trunkGeo.translate(0, 1.5, 0);
     const backdropTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, backdropCount);
-    const blobGeo = new THREE.IcosahedronGeometry(1.15, 1);
-    const backdropBlobs = new THREE.InstancedMesh(
-      blobGeo,
-      new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
-      backdropCount * 3,
-    );
+    const backdropClusters: LeafCluster[] = [];
+    const backdropBranches: BranchSeg[] = [];
     const d = new THREE.Object3D();
-    const bc = new THREE.Color();
-    let blobIdx = 0;
     for (let i = 0; i < backdropCount; i++) {
       const treeLine = i < 28;
       const x = treeLine
@@ -1856,27 +2074,44 @@ export function buildWorld(scene: THREE.Scene): World {
       d.scale.set(scale, scale, scale);
       d.updateMatrix();
       backdropTrunks.setMatrixAt(i, d.matrix);
+      const hue = 0.252 + Math.random() * 0.035;
       for (let j = 0; j < 3; j++) {
         const r = (1.25 - j * 0.18) * scale;
-        d.position.set(
-          x + (Math.random() - 0.5) * 1.1 * scale,
-          baseY + (3.25 + j * 0.75) * scale,
-          z + (Math.random() - 0.5) * 1.1 * scale,
-        );
-        d.rotation.set(0, Math.random() * Math.PI, 0);
-        d.scale.set(r / 1.15, r / 1.15, r / 1.15);
-        d.updateMatrix();
-        backdropBlobs.setMatrixAt(blobIdx, d.matrix);
-        bc.setHSL(0.29 + Math.random() * 0.04, 0.38, 0.24 + Math.random() * 0.1);
-        backdropBlobs.setColorAt(blobIdx, bc);
-        blobIdx++;
+        const lx = x + (Math.random() - 0.5) * 1.1 * scale;
+        const ly = baseY + (3.25 + j * 0.75) * scale;
+        const lz = z + (Math.random() - 0.5) * 1.1 * scale;
+        addLeafClusters(backdropClusters, lx, ly, lz, r, hue, 3, 0.07);
+        if (treeLine) {
+          backdropBranches.push({
+            from: new THREE.Vector3(x, baseY + (1.95 + j * 0.32) * scale, z),
+            to: new THREE.Vector3(
+              x + (lx - x) * 0.82,
+              ly - r * 0.32,
+              z + (lz - z) * 0.82,
+            ),
+            radius: (0.1 - j * 0.014) * scale,
+          });
+        }
+      }
+      if (treeLine) {
+        for (let k = 0; k < 5; k++) {
+          const a = (k / 5) * Math.PI * 2 + Math.random() * 0.5;
+          backdropBranches.push({
+            from: new THREE.Vector3(x, baseY + 0.44 * scale, z),
+            to: new THREE.Vector3(
+              x + Math.cos(a) * 0.52 * scale,
+              baseY - 0.04 * scale,
+              z + Math.sin(a) * 0.52 * scale,
+            ),
+            radius: 0.085 * scale,
+          });
+        }
       }
     }
     backdropTrunks.instanceMatrix.needsUpdate = true;
-    backdropBlobs.instanceMatrix.needsUpdate = true;
-    if (backdropBlobs.instanceColor) backdropBlobs.instanceColor.needsUpdate = true;
     group.add(backdropTrunks);
-    group.add(backdropBlobs);
+    group.add(buildClusterMesh(backdropClusters, leafClusterGeoFar, false));
+    group.add(buildBranchMesh(backdropBranches, trunkMat));
   }
   // Far shore: trees across the river, west, south and east, so the
   // water reads as a river between banks, not the edge of the world.
@@ -1887,6 +2122,26 @@ export function buildWorld(scene: THREE.Scene): World {
   }
   for (let x = -30; x <= 34; x += 4.4) {
     addTree(x + (Math.random() - 0.5) * 2, 45 + Math.random() * 4, 1.25 + Math.random() * 0.6, false, false, -0.12);
+  }
+  // The far-shore trees collected by addTree, instanced once:
+  // trunks, coarse leaf clusters and branches, three draws.
+  {
+    const trunkGeo = new THREE.CylinderGeometry(0.185, 0.29, 3.0, 7);
+    trunkGeo.translate(0, 1.5, 0);
+    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, farTrunks.length);
+    const d = new THREE.Object3D();
+    farTrunks.forEach((t, i) => {
+      d.position.set(t.x, t.y, t.z);
+      d.rotation.set(0, t.rotY, 0);
+      d.scale.set(t.scale, t.scale, t.scale);
+      d.updateMatrix();
+      trunks.setMatrixAt(i, d.matrix);
+    });
+    trunks.instanceMatrix.needsUpdate = true;
+    trunks.castShadow = true;
+    group.add(trunks);
+    group.add(buildClusterMesh(farClusters, leafClusterGeoFar));
+    group.add(buildBranchMesh(farBranches, trunkMat));
   }
   // Far bank ground strips under those trees
   const farBankMat = new THREE.MeshStandardMaterial({ color: "#55703e", roughness: 1 });
@@ -2283,10 +2538,13 @@ export function buildWorld(scene: THREE.Scene): World {
   crops.instanceMatrix.needsUpdate = true;
   group.add(crops);
 
-  // Thicket bushes
-  const bushMats = ["#46683a", "#3a5c30", "#527a42"].map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, flatShading: true }),
-  );
+  // Thicket and garden bushes. Every bush's leaf clusters and
+  // twigs are collected in world space and instanced once
+  // (after the kudzu mounds below, which share the lists), so
+  // all ~49 bushes cost two draw calls. Garden bushes keep the
+  // prototype's six satellites per mass; the rest get five.
+  const bushClusters: LeafCluster[] = [];
+  const bushTwigs: BranchSeg[] = [];
   const addBush = (
     x: number,
     z: number,
@@ -2295,23 +2553,27 @@ export function buildWorld(scene: THREE.Scene): World {
     record = true,
   ) => {
     const baseY = terrainHeight(x, z);
-    const bush = new THREE.Group();
+    const hue = 0.252 + Math.random() * 0.035;
     const blobs = 3 + Math.floor(Math.random() * 3);
     for (let i = 0; i < blobs; i++) {
       const r = (0.75 - i * 0.08) * scale;
-      const blob = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(r, 1),
-        bushMats[Math.floor(Math.random() * bushMats.length)] as THREE.Material,
-      );
       // First blob is the grounded base; the rest stay low and
       // close enough to merge with it instead of hovering beside it.
       const lx = i === 0 ? 0 : (Math.random() - 0.5) * 0.9 * scale;
       const ly =
         i === 0 ? 0.5 * scale : (0.5 + Math.random() * 0.38) * scale;
       const lz = i === 0 ? 0 : (Math.random() - 0.5) * 0.9 * scale;
-      blob.position.set(lx, ly, lz);
-      blob.castShadow = true;
-      bush.add(blob);
+      addLeafClusters(
+        bushClusters, x + lx, baseY + ly, z + lz, r, hue,
+        kind === "garden" ? 6 : 5,
+      );
+      if (i > 0) {
+        bushTwigs.push({
+          from: new THREE.Vector3(x, baseY + 0.06, z),
+          to: new THREE.Vector3(x + lx * 0.8, baseY + ly - r * 0.3, z + lz * 0.8),
+          radius: 0.035 * scale,
+        });
+      }
       if (record) {
         perchSurfaces.push({
           kind,
@@ -2324,11 +2586,16 @@ export function buildWorld(scene: THREE.Scene): World {
         });
       }
     }
-    bush.position.set(x, baseY, z);
-    group.add(bush);
     // The grounded base blob (radius 0.75 * scale); the side blobs
     // are soft leaves the player can brush past.
     colliders.push({ x, z, r: 0.68 * scale });
+    undergrowthPlants.push({
+      x, z,
+      r0: (kind === "garden" ? 0.78 : 0.68) * scale,
+      r1: (kind === "garden" ? 1.18 : 1.08) * scale,
+      n: kind === "garden" ? 20 : 5,
+      h: kind === "garden" ? [0.16, 0.32] : [0.2, 0.42],
+    });
   };
   for (let i = 0; i < 14; i++) addBush(-20 + Math.random() * 9, -24 + Math.random() * 9, 0.9 + Math.random() * 0.7);
   for (let i = 0; i < 11; i++) addBush(15 + Math.random() * 8, -24 + Math.random() * 9, 0.9 + Math.random() * 0.7);
@@ -2420,28 +2687,37 @@ export function buildWorld(scene: THREE.Scene): World {
 
   // Kudzu mounds along the forest edge: big-leafed vine heaps
   // （ツチイナゴ country), distinct from the thicket bushes.
-  const kudzuMats = ["#5d8a42", "#6d9a4c", "#527a3a"].map(
-    (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 1, flatShading: true }),
-  );
+  // The mounds use the same leaf clusters as the bushes
+  // (flattened, a touch lighter and yellower) with a few big
+  // leaves on top so they read as vine, not bush. Clusters
+  // join the shared bush lists; the big leaves are instanced
+  // separately with per-instance colour.
+  const kudzuLeafMat = new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    roughness: 1,
+    flatShading: true,
+  });
+  const kudzuLeaves: {
+    x: number; y: number; z: number;
+    rx: number; ry: number; rz: number;
+    scale: number; color: THREE.Color;
+  }[] = [];
+  const kudzuLeafColors = ["#5d8a42", "#6d9a4c", "#527a3a"];
   const addKudzu = (x: number, z: number, scale: number) => {
-    const mound = new THREE.Group();
+    const baseY = terrainHeight(x, z);
+    const hue = 0.262 + Math.random() * 0.03;
     for (let i = 0; i < 7; i++) {
       const r = (0.85 - i * 0.06) * scale;
-      const blob = new THREE.Mesh(
-        new THREE.IcosahedronGeometry(r, 1),
-        kudzuMats[Math.floor(Math.random() * kudzuMats.length)] as THREE.Material,
-      );
       const lx = i === 0 ? 0 : (Math.random() - 0.5) * 1.7 * scale;
       const ly = i === 0 ? 0.55 * scale : (0.4 + Math.random() * 0.55) * scale;
       const lz = i === 0 ? 0 : (Math.random() - 0.5) * 1.1 * scale;
-      blob.position.set(lx, ly, lz);
-      blob.scale.y = 0.72;
-      blob.castShadow = true;
-      mound.add(blob);
+      addLeafClusters(
+        bushClusters, x + lx, baseY + ly, z + lz, r, hue, 4, 0.03, 0.72,
+      );
       perchSurfaces.push({
         kind: "kudzu",
         cx: x + lx,
-        cy: terrainHeight(x, z) + ly,
+        cy: baseY + ly,
         cz: z + lz,
         rx: r,
         ry: r * 0.72,
@@ -2450,65 +2726,203 @@ export function buildWorld(scene: THREE.Scene): World {
     }
     // A few big kudzu leaves on top so it reads as vine, not bush.
     for (let i = 0; i < 6; i++) {
-      const leaf = new THREE.Mesh(
-        new THREE.SphereGeometry(0.34 * scale, 8, 5),
-        kudzuMats[i % kudzuMats.length] as THREE.Material,
-      );
-      leaf.scale.set(1.2, 0.16, 1);
-      leaf.position.set(
-        (Math.random() - 0.5) * 1.9 * scale,
-        (0.95 + Math.random() * 0.35) * scale,
-        (Math.random() - 0.5) * 1.2 * scale,
-      );
-      leaf.rotation.set((Math.random() - 0.5) * 0.7, Math.random() * Math.PI, (Math.random() - 0.5) * 0.7);
-      mound.add(leaf);
+      kudzuLeaves.push({
+        x: x + (Math.random() - 0.5) * 1.9 * scale,
+        y: baseY + (0.95 + Math.random() * 0.35) * scale,
+        z: z + (Math.random() - 0.5) * 1.2 * scale,
+        rx: (Math.random() - 0.5) * 0.7,
+        ry: Math.random() * Math.PI,
+        rz: (Math.random() - 0.5) * 0.7,
+        scale,
+        color: new THREE.Color(
+          kudzuLeafColors[i % kudzuLeafColors.length] as string,
+        ),
+      });
     }
-    mound.position.set(x, terrainHeight(x, z), z);
-    group.add(mound);
     colliders.push({ x, z, r: 1.05 * scale });
+    undergrowthPlants.push({
+      x, z, r0: 0.95 * scale, r1: 1.35 * scale, n: 8, h: [0.2, 0.42],
+    });
   };
   addKudzu(-16, -18.6, 1.15);
   addKudzu(-6, -18.2, 1.0);
   addKudzu(4, -18.6, 1.1);
   addKudzu(14, -18.2, 1.0);
   addKudzu(20.5, -15.5, 0.9);
+  // All bushes and kudzu mounds, instanced once.
+  group.add(buildClusterMesh(bushClusters));
+  group.add(buildBranchMesh(bushTwigs, trunkMat));
+  {
+    const leafGeo = new THREE.SphereGeometry(0.34, 8, 5);
+    const leaves = new THREE.InstancedMesh(leafGeo, kudzuLeafMat, kudzuLeaves.length);
+    const d = new THREE.Object3D();
+    kudzuLeaves.forEach((leaf, i) => {
+      d.position.set(leaf.x, leaf.y, leaf.z);
+      d.rotation.set(leaf.rx, leaf.ry, leaf.rz);
+      d.scale.set(1.2 * leaf.scale, 0.16 * leaf.scale, leaf.scale);
+      d.updateMatrix();
+      leaves.setMatrixAt(i, d.matrix);
+      leaves.setColorAt(i, leaf.color);
+    });
+    leaves.instanceMatrix.needsUpdate = true;
+    if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
+    leaves.castShadow = true;
+    group.add(leaves);
+  }
 
-  // Broadleaf plants （オンブバッタ country): a stem with big flat
-  // leaves in the garden, along the hedge and forest edge, and by
-  // the southern habitats so night-resting grasshoppers have
-  // somewhere to climb.
-  const broadleafMat = new THREE.MeshStandardMaterial({ color: "#5c9448", roughness: 0.95, flatShading: true });
-  const broadleafMat2 = new THREE.MeshStandardMaterial({ color: "#6da653", roughness: 0.95, flatShading: true });
-  const addBroadleaf = (x: number, z: number, scale = 1) => {
-    const plant = new THREE.Group();
-    const stem = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.035 * scale, 0.05 * scale, 0.62 * scale, 6),
-      new THREE.MeshStandardMaterial({ color: "#4c7038", roughness: 1 }),
-    );
-    stem.position.y = 0.31 * scale;
-    plant.add(stem);
-    for (let i = 0; i < 7; i++) {
-      const angle = (i / 7) * Math.PI * 2 + Math.random() * 0.5;
-      const leaf = new THREE.Mesh(
-        new THREE.SphereGeometry(0.42 * scale, 9, 6),
-        i % 2 === 0 ? broadleafMat : broadleafMat2,
-      );
-      leaf.scale.set(1.25, 0.14, 0.85);
-      leaf.position.set(
-        Math.cos(angle) * 0.42 * scale,
-        (0.42 + (i % 3) * 0.14) * scale,
-        Math.sin(angle) * 0.42 * scale,
-      );
-      leaf.rotation.set((Math.random() - 0.5) * 0.55, -angle, (Math.random() - 0.5) * 0.55);
-      leaf.castShadow = true;
-      plant.add(leaf);
+  // Broadleaf plants （オンブバッタ country): low leafy plants in
+  // the garden, along the hedge and forest edge, and by the
+  // southern habitats so night-resting grasshoppers have
+  // somewhere to climb. Kudzu / itadori-like: a handful of big
+  // leaves on stems, drooping and overlapping at uneven heights
+  // and angles, so the plant reads as broad leaves (with a
+  // surface on top for the grasshopper to sit on) rather than
+  // another bush blob — and not as a succulent, which the old
+  // flat bright radial leaves did. One instanced leaf geometry
+  // for all 14 plants; the perch surface and collider are
+  // unchanged.
+  const broadleafLeafMat = new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    roughness: 1,
+    flatShading: true,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+  const broadleafStemMat = new THREE.MeshStandardMaterial({
+    color: "#55663a",
+    roughness: 1,
+    flatShading: true,
+  });
+  // One big leaf: origin at the petiole, extending +Z with
+  // length 1. Heart-shaped base, widest a little before the
+  // middle, pointed tip; the blade arches up then droops, the
+  // edges fold down from a raised midrib, and vertex colours
+  // lighten the midrib vein against darker edges.
+  const broadleafLeafGeo = (() => {
+    const lenSegs = 9;
+    const widSegs = 6;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    for (let i = 0; i <= lenSegs; i++) {
+      const t = i / lenSegs;
+      const halfW =
+        0.3 * Math.pow(Math.sin(Math.PI * (0.1 + 0.9 * t)), 0.75);
+      const arch = 0.16 * Math.sin(t * Math.PI * 0.8) - 0.22 * t * t;
+      for (let j = 0; j <= widSegs; j++) {
+        const u = (j / widSegs) * 2 - 1;
+        const x = u * halfW;
+        const y =
+          arch -
+          0.09 * Math.pow(Math.abs(u), 1.6) * (halfW / 0.3) +
+          0.015 * (1 - Math.abs(u));
+        positions.push(x, y, t);
+        const vein = Math.max(0, 1 - Math.abs(u) / 0.16);
+        colors.push(
+          0.8 + 0.2 * vein,
+          0.88 + 0.12 * vein,
+          0.76 + 0.14 * vein,
+        );
+      }
     }
-    plant.position.set(x, terrainHeight(x, z), z);
-    group.add(plant);
+    for (let i = 0; i < lenSegs; i++) {
+      for (let j = 0; j < widSegs; j++) {
+        const a = i * (widSegs + 1) + j;
+        const b = a + widSegs + 1;
+        indices.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(positions, 3),
+    );
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    return geo;
+  })();
+  interface BroadleafLeaf {
+    x: number; y: number; z: number;
+    yaw: number; pitch: number; roll: number;
+    len: number;
+    color: THREE.Color;
+  }
+  const broadleafLeaves: BroadleafLeaf[] = [];
+  const broadleafStems: BranchSeg[] = [];
+  const addBroadleaf = (x: number, z: number, scale = 1) => {
+    const baseY = terrainHeight(x, z);
+    const hue = 0.262 + Math.random() * 0.03;
+    // Big drooping leaves at uneven angles and heights — the
+    // azimuth advances by a random step each time so the plant
+    // never settles into radial symmetry. Lower leaves are
+    // longer and droop more; the top ones lie flatter, keeping
+    // a leaf surface around the perch height.
+    const leaves = 8 + Math.floor(Math.random() * 2);
+    let angle = Math.random() * Math.PI * 2;
+    for (let i = 0; i < leaves; i++) {
+      angle += (Math.PI * 2 / leaves) * (0.55 + Math.random() * 0.9);
+      const h = 0.34 + Math.random() * 0.28;
+      const topness = (h - 0.34) / 0.28;
+      const baseDist = (0.04 + Math.random() * 0.1) * scale;
+      const bx = x + Math.cos(angle) * baseDist;
+      const bz = z + Math.sin(angle) * baseDist;
+      const by = baseY + h * scale;
+      clusterColor.setHSL(
+        hue + (Math.random() - 0.5) * 0.02,
+        0.4 + Math.random() * 0.12,
+        0.19 + topness * 0.07 + Math.random() * 0.03,
+      );
+      broadleafLeaves.push({
+        x: bx, y: by, z: bz,
+        yaw: Math.PI / 2 - angle,
+        pitch: 0.05 + Math.random() * 0.34 - topness * 0.16,
+        roll: (Math.random() - 0.5) * 0.7,
+        len: (0.48 + Math.random() * 0.18 - topness * 0.05) * scale,
+        color: clusterColor.clone(),
+      });
+      broadleafStems.push({
+        from: new THREE.Vector3(
+          x + Math.cos(angle) * 0.03 * scale,
+          baseY + 0.02,
+          z + Math.sin(angle) * 0.03 * scale,
+        ),
+        to: new THREE.Vector3(bx, by, bz),
+        radius: 0.022 * scale,
+      });
+    }
+    // A couple of young upright leaves in the middle, smaller
+    // and lighter, like a kudzu shoot still unfurling.
+    const young = 2 + Math.floor(Math.random() * 2);
+    for (let i = 0; i < young; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const h = 0.44 + Math.random() * 0.16;
+      const bx = x + Math.cos(a) * 0.05 * scale;
+      const bz = z + Math.sin(a) * 0.05 * scale;
+      const by = baseY + h * scale;
+      clusterColor.setHSL(
+        hue + 0.01,
+        0.42 + Math.random() * 0.1,
+        0.26 + Math.random() * 0.04,
+      );
+      broadleafLeaves.push({
+        x: bx, y: by, z: bz,
+        yaw: Math.PI / 2 - a,
+        pitch: -0.55 + Math.random() * 0.3,
+        roll: (Math.random() - 0.5) * 0.6,
+        len: (0.3 + Math.random() * 0.1) * scale,
+        color: clusterColor.clone(),
+      });
+      broadleafStems.push({
+        from: new THREE.Vector3(x, baseY + 0.02, z),
+        to: new THREE.Vector3(bx, by, bz),
+        radius: 0.018 * scale,
+      });
+    }
     perchSurfaces.push({
       kind: "broadleaf",
       cx: x,
-      cy: terrainHeight(x, z) + 0.55 * scale,
+      cy: baseY + 0.55 * scale,
       cz: z,
       rx: 0.62 * scale,
       ry: 0.3 * scale,
@@ -2530,26 +2944,238 @@ export function buildWorld(scene: THREE.Scene): World {
   addBroadleaf(23, 25.2, 1.0);
   addBroadleaf(-5.8, 32.8, 1.0);
   addBroadleaf(12.8, 33.2, 1.0);
-
-  // Hedge row east of the path
-  const hedgeMat = new THREE.MeshStandardMaterial({ color: "#3e6334", roughness: 1, flatShading: true });
-  for (let z = -12; z <= 12; z += 2.05) {
-    const seg = new THREE.Mesh(new THREE.IcosahedronGeometry(1.35, 1), hedgeMat);
-    seg.scale.set(0.95, 0.82, 0.95);
-    const cx = 9 + (Math.random() - 0.5) * 0.3;
-    seg.position.set(cx, terrainHeight(cx, z) + 0.85, z);
-    seg.castShadow = true;
-    group.add(seg);
-    colliders.push({ x: 9, z, r: 1.15 });
-    perchSurfaces.push({
-      kind: "hedge",
-      cx,
-      cy: terrainHeight(cx, z) + 0.85,
-      cz: z,
-      rx: 1.35 * 0.95,
-      ry: 1.35 * 0.82,
-      rz: 1.35 * 0.95,
+  {
+    const mesh = new THREE.InstancedMesh(
+      broadleafLeafGeo,
+      broadleafLeafMat,
+      broadleafLeaves.length,
+    );
+    const d = new THREE.Object3D();
+    d.rotation.order = "YXZ";
+    broadleafLeaves.forEach((leaf, i) => {
+      d.position.set(leaf.x, leaf.y, leaf.z);
+      d.rotation.set(leaf.pitch, leaf.yaw, leaf.roll);
+      d.scale.setScalar(leaf.len);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      mesh.setColorAt(i, leaf.color);
     });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  group.add(buildBranchMesh(broadleafStems, broadleafStemMat));
+
+  // Hedge row east of the path: every segment is the trimmed
+  // hedge prototyped at the southern end — flat-ish faces and
+  // a level top, clearly different from the uneven bush
+  // clusters. Width matches the old blob's face (and the
+  // unchanged collider), so hedge-face insects sit on the
+  // trimmed face. The segment geometries (each with its own
+  // mottling seed) are merged into one mesh below.
+  const hedgeTrimMat = new THREE.MeshStandardMaterial({
+    color: "#47703a",
+    roughness: 1,
+    flatShading: true,
+    vertexColors: true,
+  });
+  const trimmedHedgeGeo = (seed: number): THREE.BufferGeometry => {
+    // A rounded box, not a crate: vertices are pulled onto the
+    // surface of a box whose edges are rounded with a generous
+    // radius across the top and sides (where the eye reads the
+    // silhouette) and a small one at the segment ends, so the
+    // row still reads as one continuous hedge. The dense grid
+    // plus flat shading turns the surface into small leaf-sized
+    // facets; the faces and the level top stay flat enough to
+    // read as clipped, unlike the uneven bush clusters.
+    const half = { x: 1.14, y: 0.89, z: 1.04 };
+    const round = { x: 0.5, y: 0.44, z: 0.18 };
+    const geo = new THREE.BoxGeometry(
+      half.x * 2, half.y * 2, half.z * 2, 14, 10, 12,
+    );
+    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const hash3 = (x: number, y: number, z: number): number =>
+      Math.abs(
+        Math.sin(x * 37.7 + y * 61.3 + z * 23.9) * 43758.5453,
+      ) % 1;
+    for (let i = 0; i < pos.count; i++) {
+      const px = pos.getX(i);
+      const py = pos.getY(i);
+      const pz = pos.getZ(i);
+      const t01 = (py + half.y) / (half.y * 2);
+      // Clamp to the inner box; the offset beyond it, scaled by
+      // the rounding radii, decides how far the vertex is pulled
+      // in. On a face centre the pull is nil, at an edge or
+      // corner it rounds the silhouette off.
+      const ix = THREE.MathUtils.clamp(px, -(half.x - round.x), half.x - round.x);
+      const iy = THREE.MathUtils.clamp(py, -(half.y - round.y), half.y - round.y);
+      const iz = THREE.MathUtils.clamp(pz, -(half.z - round.z), half.z - round.z);
+      const ox = px - ix;
+      const oy = py - iy;
+      const oz = pz - iz;
+      const q = Math.hypot(ox / round.x, oy / round.y, oz / round.z);
+      const pull = q > 1 ? 1 / q : 1;
+      let x = ix + ox * pull;
+      let y = iy + oy * pull;
+      let z = iz + oz * pull;
+      // Approximate outward normal of the rounded surface.
+      const nx = ox / (round.x * round.x);
+      const ny = oy / (round.y * round.y);
+      const nz = oz / (round.z * round.z);
+      const nl = Math.hypot(nx, ny, nz) || 1;
+      // Clipped-leaf unevenness: leaf-clump patches (~0.45 m)
+      // plus fine per-vertex jitter, hashed by position so the
+      // duplicated vertices of adjoining faces agree and no
+      // cracks open. Mostly inward, so the surface never bulges
+      // past the old envelope the perch anchors were set for.
+      const clump = hash3(
+        Math.floor(px * 3.2) + seed, Math.floor(py * 3.2), Math.floor(pz * 3.2),
+      );
+      const fine = hash3(
+        Math.round(px * 40) + seed * 7, Math.round(py * 40), Math.round(pz * 40),
+      );
+      const bump = Math.min(0.03, (clump - 0.62) * 0.095 + (fine - 0.5) * 0.04);
+      x += (nx / nl) * bump;
+      y += (ny / nl) * bump;
+      z += (nz / nl) * bump;
+      // Slight taper toward the top, as before.
+      x *= 1 - 0.13 * t01;
+      pos.setXYZ(i, x, y, z);
+      // Vertex tint multipliers: bright clipped top, darker
+      // sides, with strong patch-to-patch mottling and a hint of
+      // hue drift (yellow-green patches against deep green) so
+      // the surface reads as a mass of leaves. Multiplies the
+      // material colour, so the autumn tint keeps working.
+      const topness = Math.max(0, ny / nl);
+      const face = 0.8 + topness * 0.62 + Math.abs(nx / nl) * 0.1;
+      const mottle =
+        (0.6 + clump * 0.68) * (0.84 + fine * 0.3) * (0.8 + t01 * 0.34);
+      const m = face * mottle;
+      const hueDrift = hash3(
+        Math.floor(px * 3.2) + 17 + seed, Math.floor(py * 3.2), Math.floor(pz * 3.2),
+      );
+      colors[i * 3] = m * (0.84 + hueDrift * 0.34);
+      colors[i * 3 + 1] = m;
+      colors[i * 3 + 2] = m * (0.72 + (1 - hueDrift) * 0.3);
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    return geo;
+  };
+  {
+    const segGeos: THREE.BufferGeometry[] = [];
+    for (let z = -12; z <= 12; z += 2.05) {
+      const geo = trimmedHedgeGeo(Math.round(z * 10));
+      geo.translate(9, terrainHeight(9, z) + 0.89, z);
+      segGeos.push(geo);
+      colliders.push({ x: 9, z, r: 1.15 });
+      perchSurfaces.push({
+        kind: "hedge",
+        cx: 9,
+        cy: terrainHeight(9, z) + 0.85,
+        cz: z,
+        rx: 1.35 * 0.95,
+        ry: 1.35 * 0.82,
+        rz: 1.35 * 0.95,
+      });
+    }
+    // Merge the segments into one geometry (one draw call for
+    // the whole row) without losing each segment's mottling.
+    const attrs = ["position", "normal", "color", "uv"] as const;
+    const merged = new THREE.BufferGeometry();
+    for (const name of attrs) {
+      const itemSize = (segGeos[0] as THREE.BufferGeometry)
+        .getAttribute(name).itemSize;
+      const total = segGeos.reduce(
+        (sum, g) => sum + g.getAttribute(name).count, 0,
+      );
+      const array = new Float32Array(total * itemSize);
+      let offset = 0;
+      for (const g of segGeos) {
+        const attr = g.getAttribute(name);
+        array.set(attr.array as Float32Array, offset);
+        offset += attr.count * itemSize;
+      }
+      merged.setAttribute(name, new THREE.BufferAttribute(array, itemSize));
+    }
+    const indices: number[] = [];
+    let vertexOffset = 0;
+    for (const g of segGeos) {
+      const index = g.getIndex() as THREE.BufferAttribute;
+      for (let i = 0; i < index.count; i++) {
+        indices.push(index.getX(i) + vertexOffset);
+      }
+      vertexOffset += g.getAttribute("position").count;
+    }
+    merged.setIndex(indices);
+    const hedge = new THREE.Mesh(merged, hedgeTrimMat);
+    hedge.castShadow = true;
+    hedge.receiveShadow = true;
+    group.add(hedge);
+  }
+
+  // Undergrowth at the feet of the trees, bushes and kudzu
+  // mounds (registered in undergrowthPlants as they were
+  // placed) and along both faces of the hedge: the same
+  // crossed-card tufts as the meadows (shared material, so
+  // wind sway and autumn tint apply), in one instanced mesh.
+  // Kept low in the garden, taller in the forest.
+  {
+    const spots: { x: number; z: number; h: readonly [number, number] }[] = [];
+    for (const p of undergrowthPlants) {
+      for (let i = 0; i < p.n; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const r = p.r0 + Math.random() * (p.r1 - p.r0);
+        spots.push({
+          x: p.x + Math.cos(a) * r,
+          z: p.z + Math.sin(a) * r,
+          h: p.h,
+        });
+      }
+    }
+    for (let i = 0; i < 110; i++) {
+      const side = Math.random() < 0.5 ? -1 : 1;
+      spots.push({
+        x: 9 + side * (1.28 + Math.random() * 0.35),
+        z: -12.8 + Math.random() * 25.6,
+        h: [0.16, 0.32],
+      });
+    }
+    const kept = spots.filter((s) => !grassExcluded(s.x, s.z));
+    const tufts = new THREE.InstancedMesh(
+      grassTuftGeometry("lawn"),
+      grassMat,
+      kept.length,
+    );
+    kept.forEach((s, i) => {
+      const widthScale = (0.42 + Math.random() * 0.16) / 0.64;
+      dummy.position.set(s.x, terrainHeight(s.x, s.z) - 0.015, s.z);
+      dummy.rotation.set(
+        (Math.random() - 0.5) * 0.16,
+        Math.random() * Math.PI,
+        (Math.random() - 0.5) * 0.16,
+      );
+      dummy.scale.set(
+        widthScale,
+        (s.h[0] + Math.random() * (s.h[1] - s.h[0])) / 0.62,
+        widthScale * (0.72 + Math.random() * 0.55),
+      );
+      dummy.updateMatrix();
+      tufts.setMatrixAt(i, dummy.matrix);
+      color.setHSL(
+        0.23 + Math.random() * 0.06,
+        0.34 + Math.random() * 0.18,
+        0.72 + Math.random() * 0.2,
+      );
+      tufts.setColorAt(i, color);
+    });
+    tufts.instanceMatrix.needsUpdate = true;
+    if (tufts.instanceColor) tufts.instanceColor.needsUpdate = true;
+    tufts.receiveShadow = true;
+    group.add(tufts);
   }
 
   // House in the southeast garden, front door facing south
@@ -2576,10 +3202,19 @@ export function buildWorld(scene: THREE.Scene): World {
     flatShading: true,
     side: THREE.DoubleSide,
   });
-  const roof = new THREE.Mesh(new THREE.ConeGeometry(4.9, 2.1, 4), roofMat);
+  // Rotate the 4-sided cone in geometry space BEFORE scaling it
+  // to the footprint's proportions. Doing rotation.y + scale on
+  // the mesh composes as R*S, so the scale axes rotate with the
+  // cone and the roof base comes out as a skewed diamond whose
+  // corners overhang the walls unevenly (the visible ズレ).
+  // Baked in this order the base is an axis-aligned rectangle:
+  // half-extents 3.88 (x) by 3.05 (z) over walls of 3.2 by 2.5,
+  // i.e. even eaves all round, base flush with the wall top.
+  const roofGeo = new THREE.ConeGeometry(4.9, 2.1, 4);
+  roofGeo.rotateY(Math.PI / 4);
+  roofGeo.scale(1.12, 1, 0.88);
+  const roof = new THREE.Mesh(roofGeo, roofMat);
   roof.position.y = 4.15;
-  roof.rotation.y = Math.PI / 4;
-  roof.scale.set(1.12, 1, 0.88);
   roof.castShadow = true;
   house.add(roof);
   const windowMat = new THREE.MeshStandardMaterial({
@@ -2678,29 +3313,42 @@ export function buildWorld(scene: THREE.Scene): World {
   addBox(interior, 0.48, 0.55, 0.07, HOUSE.pc.x, 0.78, HOUSE.pc.z + 1.0, woodMat);
   furnitureColliders.push({ x: HOUSE.pc.x, z: HOUSE.pc.z + 0.25, r: 0, hx: 0.85, hz: 0.75 });
   // Bookshelf against the east wall: the recording zukan lives
-  // here. Shelves of colored book spines, one big book on top.
-  addBox(interior, 0.42, 1.7, 1.9, HOUSE.zukan.x + 0.18, 0.85, HOUSE.zukan.z, darkWoodMat);
+  // here. Built as an open frame (back, sides, top, shelf
+  // boards) with rows of book spines facing the room (-x).
+  // The old build was a solid box with the books modelled
+  // INSIDE it, so only the one book on top was ever visible.
+  // Footprint and collider are unchanged.
+  const shelfX = HOUSE.zukan.x + 0.18; // frame centre, 0.42 deep
+  addBox(interior, 0.05, 1.7, 1.9, shelfX + 0.185, 0.85, HOUSE.zukan.z, darkWoodMat); // back
+  for (const dz of [-0.92, 0.92]) {
+    addBox(interior, 0.42, 1.7, 0.06, shelfX, 0.85, HOUSE.zukan.z + dz, darkWoodMat); // sides
+  }
+  addBox(interior, 0.42, 0.06, 1.9, shelfX, 1.67, HOUSE.zukan.z, darkWoodMat); // top
+  addBox(interior, 0.42, 0.1, 1.9, shelfX, 0.05, HOUSE.zukan.z, darkWoodMat); // plinth
   const bookColors = ["#a84a3a", "#3a6a8a", "#5d8a4a", "#c8a44a", "#7a4a7a", "#4a7a72"];
-  for (let shelf = 0; shelf < 3; shelf++) {
-    const sy = 0.42 + shelf * 0.48;
-    addBox(interior, 0.4, 0.05, 1.8, HOUSE.zukan.x + 0.16, sy - 0.2, HOUSE.zukan.z, woodMat);
-    for (let i = 0; i < 9; i++) {
-      const bh = 0.3 + ((i * 37 + shelf * 13) % 10) * 0.012;
+  // Shelf surfaces the books stand on (plinth top + two boards).
+  const shelfSurfaces = [0.1, 0.645, 1.165];
+  for (const sy of shelfSurfaces.slice(1)) {
+    addBox(interior, 0.38, 0.05, 1.78, shelfX + 0.01, sy - 0.025, HOUSE.zukan.z, woodMat);
+  }
+  shelfSurfaces.forEach((sy, shelf) => {
+    // A row of upright books with varied thickness/height and
+    // the odd gap, spines recessed just behind the frame front.
+    let z = HOUSE.zukan.z - 0.86;
+    for (let i = 0; z < HOUSE.zukan.z + 0.78; i++) {
+      const bw = 0.11 + ((i * 29 + shelf * 7) % 5) * 0.018;
+      const bh = 0.36 + ((i * 37 + shelf * 13) % 6) * 0.016;
       addBox(
-        interior, 0.26, bh, 0.15,
-        HOUSE.zukan.x + 0.14, sy + bh / 2 - 0.18,
-        HOUSE.zukan.z - 0.78 + i * 0.19,
+        interior, 0.26, bh, bw,
+        shelfX - 0.02, sy + bh / 2, z + bw / 2,
         new THREE.MeshStandardMaterial({
           color: bookColors[(i + shelf * 2) % bookColors.length],
           roughness: 0.9,
         }),
       );
+      z += bw + (((i * 17 + shelf * 11) % 7 === 3) ? 0.09 : 0.012);
     }
-  }
-  addBox(
-    interior, 0.34, 0.09, 0.48, HOUSE.zukan.x + 0.16, 1.75, HOUSE.zukan.z,
-    new THREE.MeshStandardMaterial({ color: "#3a5a3a", roughness: 0.85 }),
-  );
+  });
   furnitureColliders.push({ x: HOUSE.zukan.x + 0.18, z: HOUSE.zukan.z, r: 0, hx: 0.24, hz: 0.96 });
   // Warm ceiling light so the room reads at night too.
   const interiorLight = new THREE.PointLight("#ffd9a8", 13, 10, 1.7);
@@ -3019,9 +3667,7 @@ export function buildWorld(scene: THREE.Scene): World {
     tint: {
       ground: groundMat,
       grass: grassMat,
-      leaves: leafMats,
-      bushes: bushMats,
-      hedge: hedgeMat,
+      leaves: [dioramaLeafMat, hedgeTrimMat, broadleafLeafMat, kudzuLeafMat],
     },
     updateGrass,
     setSusukiGrowth,

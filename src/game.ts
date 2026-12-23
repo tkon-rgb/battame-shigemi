@@ -2255,17 +2255,17 @@ export class Game {
     tint.grass.color.set("#ffffff").lerp(new THREE.Color("#dcb878"), autumn * 0.9);
     const growRaw = THREE.MathUtils.clamp((this.dayOfYear - 242) / 26, 0, 1);
     this.world.setSusukiGrowth(growRaw * growRaw * (3 - 2 * growRaw));
-    const leafBase = ["#4d7038", "#5c8143", "#436633"];
+    // Leaf materials in world.ts order: instanced leaf
+    // clusters (white base, colour per instance), the trimmed
+    // hedge, broadleaf leaves and kudzu leaves. The hedge is
+    // clipped evergreen-ish, so it tints least.
+    const leafBase = ["#ffffff", "#47703a", "#ffffff", "#ffffff"];
+    const leafAutumn = ["#d99a55", "#5d6634", "#d99a55", "#c98a4a"];
     tint.leaves.forEach((mat, i) => {
       mat.color
         .set(leafBase[i] as string)
-        .lerp(new THREE.Color(i === 1 ? "#b5763a" : "#8a6a34"), autumn * 0.55);
+        .lerp(new THREE.Color(leafAutumn[i] as string), autumn * (i === 1 ? 0.4 : 0.55));
     });
-    const bushBase = ["#46683a", "#3a5c30", "#527a42"];
-    tint.bushes.forEach((mat, i) => {
-      mat.color.set(bushBase[i] as string).lerp(new THREE.Color("#7a6a34"), autumn * 0.4);
-    });
-    tint.hedge.color.set("#3e6334").lerp(new THREE.Color("#5d6634"), autumn * 0.4);
     let a = SKY_KEYS[0] as (typeof SKY_KEYS)[number];
     let b = SKY_KEYS[SKY_KEYS.length - 1] as (typeof SKY_KEYS)[number];
     for (let i = 0; i < SKY_KEYS.length - 1; i++) {
