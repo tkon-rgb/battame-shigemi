@@ -111,6 +111,135 @@
   }
 }
 
+/* TAMOZON order screen (v0.6.3): the PC net shop alone breaks from
+   the indigo chrome — dark navy header, orange accent, white cards
+   on a light gray ground, yellow order buttons. The field 道具
+   screen keeps the usual colors; these rules only apply under
+   .tamazon-shop. No logo or trademark artwork, just the palette. */
+.tamazon-shop {
+  background: #eaeded;
+  color: #0f1111;
+  color-scheme: light;
+}
+.tamazon-shop .shop-header {
+  background: #131921;
+  color: #fff;
+  margin: -1.25rem -1.25rem 0;
+  padding: 0.9rem 1.25rem;
+}
+.tamazon-shop .shop-title-accent {
+  display: block;
+  width: 2.6rem;
+  height: 0.22rem;
+  margin-top: 0.15rem;
+  border-radius: 999px;
+  background: #ff9900;
+}
+.tamazon-shop .shop-close {
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  color: #fff;
+}
+.tamazon-shop .shop-close:active {
+  background: #232f3e;
+}
+.tamazon-shop .shop-points {
+  background: #fff;
+  border-radius: 0.5rem;
+  padding: 0.65rem 0.85rem;
+  color: #0f1111;
+  box-shadow: 0 1px 2px rgba(15, 17, 17, 0.12);
+}
+.tamazon-shop .shop-points-value {
+  color: #b12704;
+}
+.tamazon-shop .shop-points-note {
+  color: #067d62;
+  font-weight: 600;
+}
+.tamazon-shop .shop-debug {
+  background: #fff;
+  border-color: #ff9900;
+  color: #0f1111;
+}
+.tamazon-shop .shop-debug-title {
+  color: #b12704;
+}
+.tamazon-shop .shop-debug p {
+  color: #333;
+}
+.tamazon-shop .shop-granted {
+  background: #f0f7f4;
+  color: #067d62;
+}
+.tamazon-shop .shop-section {
+  color: #0f1111;
+  border-left: 0.3rem solid #ff9900;
+  padding-left: 0.55rem;
+}
+.tamazon-shop .shop-card {
+  background: #fff;
+  border-color: #d5d9d9;
+  border-radius: 0.5rem;
+  box-shadow: 0 1px 2px rgba(15, 17, 17, 0.1);
+}
+.tamazon-shop .shop-card-equipped,
+.tamazon-shop .shop-card-owned {
+  border-color: #067d62;
+}
+.tamazon-shop .shop-desc {
+  color: #565959;
+}
+.tamazon-shop .shop-price {
+  color: #b12704;
+  font-size: 1rem;
+}
+.tamazon-shop .shop-badge-equipped,
+.tamazon-shop .shop-badge-owned {
+  background: #067d62;
+  color: #fff;
+}
+.tamazon-shop .shop-badge-pending {
+  background: #fef8f2;
+  border: 1px solid #ff9900;
+  color: #b12704;
+}
+.tamazon-shop .shop-badge-boxed {
+  background: #f3e5d3;
+  color: #7a4a1f;
+}
+.tamazon-shop .shop-order-btn {
+  background: #ffd814;
+  border: 1px solid #fcd200;
+  border-radius: 999px;
+  color: #0f1111;
+  box-shadow: 0 1px 2px rgba(15, 17, 17, 0.15);
+}
+.tamazon-shop .shop-order-btn:active:not(:disabled) {
+  background: #f7ca00;
+}
+.tamazon-shop .shop-order-btn:disabled {
+  background: #e3e6e6;
+  border-color: #d5d9d9;
+  color: #8a9191;
+  box-shadow: none;
+}
+.tamazon-shop .shop-secondary-btn {
+  background: #f0f2f2;
+  border: 1px solid #d5d9d9;
+  border-radius: 999px;
+  color: #0f1111;
+}
+.tamazon-shop .shop-secondary-btn:active:not(:disabled) {
+  background: #e3e6e6;
+}
+.tamazon-shop .shop-error {
+  color: #b12704;
+}
+.tamazon-shop .shop-note {
+  color: #565959;
+}
+
 /* Low-height screens: landscape phones, and the letterbox strip left
    when a browser and the host bars take the top and bottom of a
    landscape window. The HUD and buttons shrink so the satoyama keeps

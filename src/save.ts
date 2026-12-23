@@ -1099,7 +1099,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       if (
         wallet.orders.some((o) => o.kind === "tool" && o.id === args.tool)
       ) {
-        throw new Error(`${def.name}は配達待ち`);
+        throw new Error(`${def.name}は来週金曜日にお届け`);
       }
       if (
         wallet.delivered.some(
@@ -1136,7 +1136,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       if (
         wallet.orders.some((o) => o.kind === "item" && o.id === args.item)
       ) {
-        throw new Error(`${def.name}は配達待ち`);
+        throw new Error(`${def.name}は来週金曜日にお届け`);
       }
       if (
         wallet.delivered.some(

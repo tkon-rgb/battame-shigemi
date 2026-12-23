@@ -492,7 +492,7 @@ describe("static save store", () => {
     expect(ordered.points).toBe(100);
     expect(ordered.ownedTools.net).toBe(false);
     expect(ordered.orders).toEqual([{ kind: "tool", id: "net" }]);
-    expect(() => store.orderTool({ tool: "net" })).toThrow("配達待ち");
+    expect(() => store.orderTool({ tool: "net" })).toThrow("来週金曜日にお届け");
     expect(() => store.equipTool({ tool: "net" })).toThrow("網は未所持");
     // Orders survive a reload.
     expect(createSaveStore(storage).getWallet().wallet.orders).toEqual([
@@ -691,7 +691,7 @@ describe("static save store", () => {
       // Paid, but not usable until the Friday delivery.
       expect(wallet.items[item as keyof typeof prices]).toBe(false);
     }
-    expect(() => store.orderItem({ item: "gloves" })).toThrow("配達待ち");
+    expect(() => store.orderItem({ item: "gloves" })).toThrow("来週金曜日にお届け");
     const delivered = store.deliverOrders();
     expect(delivered.delivered).toHaveLength(7);
     // In the box, nothing is owned yet.

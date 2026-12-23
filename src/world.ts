@@ -59,9 +59,12 @@ export const HOUSE = {
   bedside: { x: 18.55, z: 20.45 },
   pc: { x: 21.2, z: 20.0 },
   zukan: { x: 22.05, z: 22.35 },
-  /** Cardboard delivery box beside the south door (v0.6.0);
-   *  stays there, unopened, until the player opens it (v0.6.2). */
-  deliveryBox: { x: 20.85, z: 25.0 },
+  /** Cardboard delivery box on the east edge of the door spur
+   *  path (v0.6.3): right where the player steps out, clear of
+   *  the flower bed east of the path (x >= 20.55) — at its old
+   *  spot inside that bed it went unnoticed. Stays there,
+   *  unopened, until the player opens it (v0.6.2). */
+  deliveryBox: { x: 20.0, z: 25.35 },
 };
 
 export function isInHouse(x: number, z: number): boolean {
@@ -2711,7 +2714,12 @@ export function buildWorld(scene: THREE.Scene): World {
   addBox(deliveryBox, 0.58, 0.44, 0.58, 0, 0.22, 0, boxMat);
   addBox(
     deliveryBox, 0.6, 0.05, 0.16, 0, 0.45, 0,
-    new THREE.MeshStandardMaterial({ color: "#8a6a42", roughness: 1 }),
+    new THREE.MeshStandardMaterial({ color: "#e67e22", roughness: 0.8 }),
+  );
+  // White shipping label on the south face.
+  addBox(
+    deliveryBox, 0.3, 0.2, 0.02, 0, 0.24, 0.3,
+    new THREE.MeshStandardMaterial({ color: "#f5f2ea", roughness: 0.9 }),
   );
   deliveryBox.position.set(HOUSE.deliveryBox.x, 0, HOUSE.deliveryBox.z);
   deliveryBox.rotation.y = 0.35;

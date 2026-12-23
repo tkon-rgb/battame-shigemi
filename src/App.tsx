@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.6.2";
+const APP_VERSION = "0.6.3";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -1446,7 +1446,7 @@ export function App() {
                 <li>・捕まえたら「カゴに入れる」か「逃がす」。満杯なら中の虫と入れ替え</li>
                 <li>・カゴの中は時々見る。家の中の図鑑の前で記録するとポイントになる</li>
                 <li>・初記録の種と新しい型はポイントが高い。ボーナスは記録して初めて消費される</li>
-                <li>・道具は家の中のパソコンで注文。来週の金曜の夕方に玄関へ段ボールが届くので、開けて受け取る</li>
+                <li>・道具は家の中のパソコンでTAMOZON注文。来週金曜日にお届けで、玄関前の段ボールを開けて受け取る</li>
                 <li>・フィールドの「道具」は持っているものだけ。持ち替え用</li>
                 <li>・長網は高く届くが振りが遅く、近すぎる虫は捕れない</li>
               </ul>
@@ -1730,45 +1730,55 @@ export function App() {
         )}
 
         {/* 道具 (field) shows only what is owned, for swapping.
-            注文 (PC indoors) is the net shop: pay now, delivered
-            next Friday evening. In debug mode everything shows
-            with free ownership toggles, and ordering still works
-            so the Friday delivery can be checked in-session. */}
+            TAMOZON (PC indoors) is the net shop: pay now, delivered
+            next Friday. In debug mode everything shows with free
+            ownership toggles, and ordering still works so the
+            Friday delivery can be checked in-session. */}
         {shopOpen && (
           <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#0d1226]/60 landscape:items-center">
             <div
               role="dialog"
               aria-modal="true"
-              aria-label={orderOpen ? "注文画面" : "道具画面"}
-              className="catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6"
+              aria-label={orderOpen ? "TAMOZON注文画面" : "道具画面"}
+              className={`catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6 ${orderOpen ? "tamazon-shop" : ""}`}
             >
-              <div className="flex items-center justify-between gap-3">
-                <h2 className="text-lg font-bold" style={{ fontFamily: SERIF }}>
-                  {orderOpen ? "注文" : "道具"}
+              <div className="shop-header flex items-center justify-between gap-3">
+                <h2
+                  className={orderOpen ? "text-xl font-extrabold tracking-tight" : "text-lg font-bold"}
+                  style={orderOpen ? undefined : { fontFamily: SERIF }}
+                >
+                  {orderOpen ? (
+                    <>
+                      TAMOZON
+                      <span className="shop-title-accent" aria-hidden="true" />
+                    </>
+                  ) : (
+                    "道具"
+                  )}
                 </h2>
                 <button
                   type="button"
-                  aria-label={orderOpen ? "注文画面を閉じる" : "道具画面を閉じる"}
+                  aria-label={orderOpen ? "TAMOZONを閉じる" : "道具画面を閉じる"}
                   onClick={closeShop}
-                  className="rounded-xl bg-[#232a4a] px-4 py-2 text-sm font-medium active:bg-[#2c3460]"
+                  className="shop-close rounded-xl bg-[#232a4a] px-4 py-2 text-sm font-medium active:bg-[#2c3460]"
                 >
                   閉じる
                 </button>
               </div>
-              <p className="mt-2 text-sm text-[#d8d2c0]">
+              <p className="shop-points mt-2 text-sm text-[#d8d2c0]">
                 所持ポイント{" "}
-                <span className="text-base font-bold tabular-nums text-[#ffb84d]">
+                <span className="shop-points-value text-base font-bold tabular-nums text-[#ffb84d]">
                   {wallet?.points ?? "…"}
                 </span>
-                <span className="ml-2 text-xs text-[#b9b4a4]">
+                <span className="shop-points-note ml-2 text-xs text-[#b9b4a4]">
                   {orderOpen
-                    ? "届くのは来週の金曜の夕方"
+                    ? "来週金曜日にお届け"
                     : "家で記録すると貯まる。初記録は高い"}
                 </span>
               </p>
               {pickerDebug && (
-                <div className="mt-3 rounded-2xl border border-[#ffb84d]/60 bg-[#ffb84d]/10 p-3">
-                  <p className="text-sm font-bold text-[#ffb84d]">デバッグ</p>
+                <div className="shop-debug mt-3 rounded-2xl border border-[#ffb84d]/60 bg-[#ffb84d]/10 p-3">
+                  <p className="shop-debug-title text-sm font-bold text-[#ffb84d]">デバッグ</p>
                   <button
                     type="button"
                     aria-label="デバッグでポイントを10000増やす"
@@ -1784,11 +1794,11 @@ export function App() {
                 </div>
               )}
               {wallet?.justGranted && (
-                <p className="mt-2 rounded-xl bg-[#87a860]/20 px-3 py-2 text-sm leading-relaxed text-[#cfe3b4]">
+                <p className="shop-granted mt-2 rounded-xl bg-[#87a860]/20 px-3 py-2 text-sm leading-relaxed text-[#cfe3b4]">
                   網と{wallet.grantPoints}ポイント付きで開始。
                 </p>
               )}
-              <h3 className="mt-5 text-sm font-bold text-[#ffb84d]" style={{ fontFamily: SERIF }}>
+              <h3 className="shop-section mt-5 text-sm font-bold text-[#ffb84d]" style={orderOpen ? undefined : { fontFamily: SERIF }}>
                 捕る道具
               </h3>
               <div className="mt-2 space-y-3">
@@ -1826,43 +1836,43 @@ export function App() {
                   return (
                     <div
                       key={toolId}
-                      className={`rounded-2xl border p-4 ${
+                      className={`shop-card rounded-2xl border p-4 ${
                         equipped
-                          ? "border-[#ffb84d] bg-[#ffb84d]/12"
+                          ? "shop-card-equipped border-[#ffb84d] bg-[#ffb84d]/12"
                           : "border-[#3d4a78] bg-[#1e2747]/88"
                       }`}
                     >
                       <div className="flex items-baseline justify-between gap-3">
-                        <h4 className="text-base font-bold" style={{ fontFamily: SERIF }}>
+                        <h4 className="text-base font-bold" style={orderOpen ? undefined : { fontFamily: SERIF }}>
                           {def.name}
                           {equipped && (
-                            <span className="ml-2 rounded-full bg-[#ffb84d] px-2 py-0.5 text-[11px] font-bold text-[#2a1e08]">
+                            <span className="shop-badge shop-badge-equipped ml-2 rounded-full bg-[#ffb84d] px-2 py-0.5 text-[11px] font-bold text-[#2a1e08]">
                               装備中
                             </span>
                           )}
                           {owned && !equipped && (
-                            <span className="ml-2 rounded-full bg-[#87a860]/30 px-2 py-0.5 text-[11px] font-bold text-[#cfe3b4]">
+                            <span className="shop-badge shop-badge-owned ml-2 rounded-full bg-[#87a860]/30 px-2 py-0.5 text-[11px] font-bold text-[#cfe3b4]">
                               所持
                             </span>
                           )}
                           {pending && (
-                            <span className="ml-2 rounded-full bg-[#ffb84d]/25 px-2 py-0.5 text-[11px] font-bold text-[#ffb84d]">
-                              配達待ち
+                            <span className="shop-badge shop-badge-pending ml-2 rounded-full bg-[#ffb84d]/25 px-2 py-0.5 text-[11px] font-bold text-[#ffb84d]">
+                              来週金曜日にお届け
                             </span>
                           )}
                           {boxed && (
-                            <span className="ml-2 rounded-full bg-[#a9825a]/35 px-2 py-0.5 text-[11px] font-bold text-[#e8c9a0]">
+                            <span className="shop-badge shop-badge-boxed ml-2 rounded-full bg-[#a9825a]/35 px-2 py-0.5 text-[11px] font-bold text-[#e8c9a0]">
                               玄関に届いている
                             </span>
                           )}
                         </h4>
                         {!owned && !pending && !boxed && (
-                          <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
+                          <span className="shop-price whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
                             {def.price}ポイント
                           </span>
                         )}
                       </div>
-                      <p className="mt-1.5 text-sm leading-relaxed text-[#d8d2c0]">
+                      <p className="shop-desc mt-1.5 text-sm leading-relaxed text-[#d8d2c0]">
                         {def.description}
                       </p>
                       {pickerDebug && toolId !== "hand" && (
@@ -1877,7 +1887,7 @@ export function App() {
                               owned: !owned,
                             })
                           }
-                          className="mt-3 w-full rounded-xl border border-[#ffb84d]/70 py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#ffb84d]/15 disabled:opacity-60"
+                          className="shop-secondary-btn mt-3 w-full rounded-xl border border-[#ffb84d]/70 py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#ffb84d]/15 disabled:opacity-60"
                         >
                           デバッグ：{owned ? "オン" : "オフ"}
                         </button>
@@ -1888,7 +1898,7 @@ export function App() {
                           aria-label={`${def.name}に持ち替える`}
                           disabled={equipMutation.isPending}
                           onClick={() => equipMutation.mutate(toolId)}
-                          className="mt-3 w-full rounded-xl bg-[#232a4a] py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#2c3460] disabled:opacity-60"
+                          className="shop-secondary-btn mt-3 w-full rounded-xl bg-[#232a4a] py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#2c3460] disabled:opacity-60"
                         >
                           {def.name}に持ち替える
                         </button>
@@ -1899,7 +1909,7 @@ export function App() {
                           aria-label={`${def.name}を${def.price}ポイントで注文する`}
                           disabled={needsNet || !affordable || orderToolMutation.isPending}
                           onClick={() => orderToolMutation.mutate(toolId as "net" | "longnet")}
-                          className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
+                          className="shop-order-btn mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
                         >
                           {orderToolMutation.isPending
                             ? "注文中…"
@@ -1914,7 +1924,7 @@ export function App() {
                   );
                 })}
               </div>
-              <h3 className="mt-6 text-sm font-bold text-[#ffb84d]" style={{ fontFamily: SERIF }}>
+              <h3 className="shop-section mt-6 text-sm font-bold text-[#ffb84d]" style={orderOpen ? undefined : { fontFamily: SERIF }}>
                 開拓・カゴ・ガイド
               </h3>
               <div className="mt-2 space-y-3">
@@ -1948,38 +1958,38 @@ export function App() {
                   return (
                     <div
                       key={itemId}
-                      className={`rounded-2xl border p-4 ${
+                      className={`shop-card rounded-2xl border p-4 ${
                         owned
-                          ? "border-[#87a860]/70 bg-[#87a860]/10"
+                          ? "shop-card-owned border-[#87a860]/70 bg-[#87a860]/10"
                           : "border-[#3d4a78] bg-[#1e2747]/88"
                       }`}
                     >
                       <div className="flex items-baseline justify-between gap-3">
-                        <h4 className="text-base font-bold" style={{ fontFamily: SERIF }}>
+                        <h4 className="text-base font-bold" style={orderOpen ? undefined : { fontFamily: SERIF }}>
                           {def.name}
                           {owned && (
-                            <span className="ml-2 rounded-full bg-[#87a860]/30 px-2 py-0.5 text-[11px] font-bold text-[#cfe3b4]">
+                            <span className="shop-badge shop-badge-owned ml-2 rounded-full bg-[#87a860]/30 px-2 py-0.5 text-[11px] font-bold text-[#cfe3b4]">
                               所持
                             </span>
                           )}
                           {pending && (
-                            <span className="ml-2 rounded-full bg-[#ffb84d]/25 px-2 py-0.5 text-[11px] font-bold text-[#ffb84d]">
-                              配達待ち
+                            <span className="shop-badge shop-badge-pending ml-2 rounded-full bg-[#ffb84d]/25 px-2 py-0.5 text-[11px] font-bold text-[#ffb84d]">
+                              来週金曜日にお届け
                             </span>
                           )}
                           {boxed && (
-                            <span className="ml-2 rounded-full bg-[#a9825a]/35 px-2 py-0.5 text-[11px] font-bold text-[#e8c9a0]">
+                            <span className="shop-badge shop-badge-boxed ml-2 rounded-full bg-[#a9825a]/35 px-2 py-0.5 text-[11px] font-bold text-[#e8c9a0]">
                               玄関に届いている
                             </span>
                           )}
                         </h4>
                         {!owned && !pending && !boxed && (
-                          <span className="whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
+                          <span className="shop-price whitespace-nowrap text-sm font-bold tabular-nums text-[#ffb84d]">
                             {def.price}ポイント
                           </span>
                         )}
                       </div>
-                      <p className="mt-1.5 text-sm leading-relaxed text-[#d8d2c0]">
+                      <p className="shop-desc mt-1.5 text-sm leading-relaxed text-[#d8d2c0]">
                         {def.description}
                       </p>
                       {pickerDebug && (
@@ -1994,7 +2004,7 @@ export function App() {
                               owned: !owned,
                             })
                           }
-                          className="mt-3 w-full rounded-xl border border-[#ffb84d]/70 py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#ffb84d]/15 disabled:opacity-60"
+                          className="shop-secondary-btn mt-3 w-full rounded-xl border border-[#ffb84d]/70 py-2.5 text-sm font-bold text-[#ffb84d] active:bg-[#ffb84d]/15 disabled:opacity-60"
                         >
                           デバッグ：{owned ? "オン" : "オフ"}
                         </button>
@@ -2009,7 +2019,7 @@ export function App() {
                               orderItemMutation.isPending
                             }
                             onClick={() => orderItemMutation.mutate(itemId)}
-                            className="mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
+                            className="shop-order-btn mt-3 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:bg-[#3d4a78] disabled:text-[#b9b4a4]"
                           >
                             {orderItemMutation.isPending
                               ? "注文中…"
@@ -2025,9 +2035,9 @@ export function App() {
                 })}
               </div>
               {shopError && (
-                <p className="mt-3 text-sm text-[#ff9a7a]">{shopError}</p>
+                <p className="shop-error mt-3 text-sm text-[#ff9a7a]">{shopError}</p>
               )}
-              <p className="mt-3 text-xs leading-relaxed text-[#b9b4a4]">
+              <p className="shop-note mt-3 text-xs leading-relaxed text-[#b9b4a4]">
                 道具で難しさは下がらない。行ける場所・分かることが増えるだけ。
               </p>
             </div>
