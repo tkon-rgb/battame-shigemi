@@ -36,9 +36,8 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.6.5";
+const APP_VERSION = "0.6.6";
 
-const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
 /**
  * Outing start times （朝・昼・夕方・夜の4択）, chosen on the outing
@@ -804,7 +803,7 @@ export function App() {
             <span className="flex items-baseline gap-1.5">
               <span
                 className={`text-base font-bold ${selected ? "text-[#ffb84d]" : ""}`}
-                style={{ fontFamily: SERIF }}
+               
               >
                 {option.label}
               </span>
@@ -843,7 +842,7 @@ export function App() {
           >
             <span
               className={`block text-base font-bold ${selected ? "text-[#ffb84d]" : ""}`}
-              style={{ fontFamily: SERIF }}
+             
             >
               {month}月
             </span>
@@ -1064,7 +1063,7 @@ export function App() {
                 ・{seasonWord(dayOfYear)}
               </span>
             </span>
-            <span className="hud-clock whitespace-nowrap text-lg font-semibold tabular-nums" style={{ fontFamily: SERIF }}>
+            <span className="hud-clock whitespace-nowrap text-lg font-semibold tabular-nums">
               {clock}
             </span>
             <span className="whitespace-nowrap text-sm text-[#ffb84d]">{phase}</span>
@@ -1128,7 +1127,7 @@ export function App() {
             <p className="text-[11px] font-bold tracking-widest text-[#87a860]">
               音位置デバッグ（画面基準）
             </p>
-            <p className="whitespace-pre-line font-mono text-[13px] leading-relaxed tabular-nums">
+            <p className="whitespace-pre-line text-[13px] leading-relaxed tabular-nums">
               {debugInfo}
             </p>
           </div>
@@ -1139,7 +1138,7 @@ export function App() {
           <div className="pointer-events-none absolute inset-x-0 top-[18%] z-20 flex justify-center px-4">
             <p
               className="catch-banner-pop catch-banner-text text-5xl font-bold text-[#ffb84d] drop-shadow-[0_3px_10px_rgba(20,26,51,0.85)]"
-              style={{ fontFamily: SERIF }}
+             
             >
               捕れた！
             </p>
@@ -1172,7 +1171,7 @@ export function App() {
               {/* Long-press the title to toggle debug mode. */}
               <h1
                 className="title-heading mt-3 touch-none select-none text-[clamp(2.5rem,11.5vw,4.25rem)] font-bold leading-[1.12] drop-shadow-[0_4px_18px_rgba(20,26,51,0.85)] landscape:text-[clamp(2rem,11vh,3.5rem)]"
-                style={{ fontFamily: SERIF }}
+               
                 onPointerDown={titlePressStart}
                 onPointerUp={titlePressEnd}
                 onPointerLeave={titlePressEnd}
@@ -1276,10 +1275,10 @@ export function App() {
               role="dialog"
               aria-modal="true"
               aria-label="出かける月と時間帯を選ぶ"
-              className="catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/92 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:mr-safe-or-6 landscape:w-96 landscape:rounded-3xl landscape:pb-6"
+              className="catch-card-in max-h-full w-full max-w-md panel-scroll overflow-y-auto rounded-t-3xl bg-[#141a33]/92 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:mr-safe-or-6 landscape:w-96 landscape:rounded-3xl landscape:pb-6"
             >
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-lg font-bold" style={{ fontFamily: SERIF }}>
+                <h2 className="text-lg font-bold">
                   いつ出かける？
                 </h2>
                 <button
@@ -1299,7 +1298,7 @@ export function App() {
               </p>
               <div className="mt-2">{monthOptionsGrid}</div>
               <p className="mt-2 text-center text-sm text-[#d8d2c0]">
-                <span className="font-bold text-[#ffb84d]" style={{ fontFamily: SERIF }}>
+                <span className="font-bold text-[#ffb84d]">
                   {dateLabel(outingDay)}
                 </span>
                 ・{seasonWord(outingDay)}
@@ -1337,7 +1336,7 @@ export function App() {
                 <>
                   <h2
                     className="text-lg font-bold"
-                    style={{ fontFamily: SERIF }}
+                   
                   >
                     リセットしました
                   </h2>
@@ -1357,7 +1356,7 @@ export function App() {
                 <>
                   <h2
                     className="text-lg font-bold"
-                    style={{ fontFamily: SERIF }}
+                   
                   >
                     リセットする？
                   </h2>
@@ -1403,10 +1402,10 @@ export function App() {
 
         {/* How to play: the explanation moved off the title screen. */}
         {howToOpen && (
-          <div className="absolute inset-0 z-30 overflow-y-auto bg-[#141a33]/96 px-4 pb-safe backdrop-blur">
+          <div className="absolute inset-0 z-30 panel-scroll overflow-y-auto bg-[#141a33]/96 px-4 pb-safe backdrop-blur">
             <div className="mx-auto w-full max-w-2xl landscape:max-w-3xl">
               <div className="sticky top-0 z-10 -mx-4 flex items-center justify-between bg-[#141a33] px-4 pb-2 pt-safe-or-4">
-                <h2 className="text-xl font-bold" style={{ fontFamily: SERIF }}>
+                <h2 className="text-xl font-bold">
                   遊び方
                 </h2>
                 <button
@@ -1424,7 +1423,7 @@ export function App() {
               </p>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
-                style={{ fontFamily: SERIF }}
+               
               >
                 探し方
               </h3>
@@ -1439,7 +1438,7 @@ export function App() {
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
-                style={{ fontFamily: SERIF }}
+               
               >
                 道具とポイント
               </h3>
@@ -1453,7 +1452,7 @@ export function App() {
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
-                style={{ fontFamily: SERIF }}
+               
               >
                 操作
               </h3>
@@ -1466,7 +1465,7 @@ export function App() {
               </ul>
               <h3
                 className="mt-6 text-base font-bold text-[#ffb84d]"
-                style={{ fontFamily: SERIF }}
+               
               >
                 図鑑
               </h3>
@@ -1741,12 +1740,12 @@ export function App() {
               role="dialog"
               aria-modal="true"
               aria-label={orderOpen ? "Tamozon注文画面" : "道具画面"}
-              className={`catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6 ${orderOpen ? "tamazon-shop" : ""}`}
+              className={`catch-card-in max-h-full w-full max-w-md panel-scroll overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6 ${orderOpen ? "tamazon-shop" : ""}`}
             >
               <div className="shop-header flex items-center justify-between gap-3">
                 <h2
                   className={orderOpen ? "text-xl font-extrabold tracking-tight" : "text-lg font-bold"}
-                  style={orderOpen ? undefined : { fontFamily: SERIF }}
+                 
                 >
                   {orderOpen ? (
                     <>
@@ -1799,7 +1798,7 @@ export function App() {
                   網と{wallet.grantPoints}ポイント付きで開始。
                 </p>
               )}
-              <h3 className="shop-section mt-5 text-sm font-bold text-[#ffb84d]" style={orderOpen ? undefined : { fontFamily: SERIF }}>
+              <h3 className="shop-section mt-5 text-sm font-bold text-[#ffb84d]">
                 捕る道具
               </h3>
               <div className="mt-2 space-y-3">
@@ -1844,7 +1843,7 @@ export function App() {
                       }`}
                     >
                       <div className="flex items-baseline justify-between gap-3">
-                        <h4 className="text-base font-bold" style={orderOpen ? undefined : { fontFamily: SERIF }}>
+                        <h4 className="text-base font-bold">
                           {def.name}
                           {equipped && (
                             <span className="shop-badge shop-badge-equipped ml-2 rounded-full bg-[#ffb84d] px-2 py-0.5 text-[11px] font-bold text-[#2a1e08]">
@@ -1925,7 +1924,7 @@ export function App() {
                   );
                 })}
               </div>
-              <h3 className="shop-section mt-6 text-sm font-bold text-[#ffb84d]" style={orderOpen ? undefined : { fontFamily: SERIF }}>
+              <h3 className="shop-section mt-6 text-sm font-bold text-[#ffb84d]">
                 開拓・カゴ・ガイド
               </h3>
               <div className="mt-2 space-y-3">
@@ -1966,7 +1965,7 @@ export function App() {
                       }`}
                     >
                       <div className="flex items-baseline justify-between gap-3">
-                        <h4 className="text-base font-bold" style={orderOpen ? undefined : { fontFamily: SERIF }}>
+                        <h4 className="text-base font-bold">
                           {def.name}
                           {owned && (
                             <span className="shop-badge shop-badge-owned ml-2 rounded-full bg-[#87a860]/30 px-2 py-0.5 text-[11px] font-bold text-[#cfe3b4]">
@@ -2054,10 +2053,10 @@ export function App() {
               role="dialog"
               aria-modal="true"
               aria-label="虫かご"
-              className="catch-card-in max-h-full w-full max-w-md overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6"
+              className="catch-card-in max-h-full w-full max-w-md panel-scroll overflow-y-auto rounded-t-3xl bg-[#141a33]/95 px-5 pb-safe-or-6 pt-5 shadow-2xl backdrop-blur-md landscape:rounded-3xl landscape:pb-6"
             >
               <div className="flex items-center justify-between gap-3">
-                <h2 className="text-lg font-bold" style={{ fontFamily: SERIF }}>
+                <h2 className="text-lg font-bold">
                   虫かご
                   <span className="ml-2 text-sm font-medium text-[#b9b4a4]">
                     {cage.length}/{cageTotalCapacity}匹
@@ -2149,7 +2148,7 @@ export function App() {
                           cage.some((c) => c.cageIndex === 1)) && (
                           <h3
                             className="text-sm font-bold text-[#ffb84d]"
-                            style={{ fontFamily: SERIF }}
+                           
                           >
                             カゴ{cageIndex + 1}
                             <span className="ml-2 text-xs font-medium text-[#b9b4a4]">
@@ -2181,7 +2180,7 @@ export function App() {
                                   <div className="min-w-0 flex-1">
                                     <p
                                       className="truncate text-sm font-bold"
-                                      style={{ fontFamily: SERIF }}
+                                     
                                     >
                                       {sp.name}
                                       {morph && (
@@ -2278,10 +2277,10 @@ export function App() {
 
         {/* Zukan */}
         {zukanOpen && (
-          <div className="absolute inset-0 z-30 overflow-y-auto bg-[#141a33]/96 px-4 pb-safe backdrop-blur">
+          <div className="absolute inset-0 z-30 panel-scroll overflow-y-auto bg-[#141a33]/96 px-4 pb-safe backdrop-blur">
             <div className="mx-auto w-full max-w-2xl landscape:max-w-3xl">
               <div className="sticky top-0 z-10 -mx-4 flex items-center justify-between bg-[#141a33] px-4 pb-2 pt-safe-or-4">
-                <h2 className="text-xl font-bold" style={{ fontFamily: SERIF }}>
+                <h2 className="text-xl font-bold">
                   図鑑
                 </h2>
                 <button
@@ -2314,7 +2313,7 @@ export function App() {
                   >
                     <span
                       className="block text-base font-bold"
-                      style={{ fontFamily: SERIF }}
+                     
                     >
                       {group.order}
                     </span>
@@ -2377,7 +2376,7 @@ export function App() {
                     <span className="flex items-center justify-between gap-3">
                       <span
                         className="text-base font-bold text-[#ffb84d]"
-                        style={{ fontFamily: SERIF }}
+                       
                       >
                         {family}
                       </span>
@@ -2434,7 +2433,7 @@ export function App() {
                         <div>
                           <h3
                             className="text-lg font-bold"
-                            style={{ fontFamily: SERIF }}
+                           
                           >
                             {found ? species.name : "？？？"}
                           </h3>
@@ -2631,7 +2630,7 @@ export function App() {
                       ) : guideLevel === 0 ? (
                         <p
                           className="mt-2 text-2xl font-bold text-[#9aa3c4]"
-                          style={{ fontFamily: SERIF }}
+                         
                         >
                           ？
                         </p>
@@ -2795,7 +2794,7 @@ function SpeciesPhotoCarousel({
               {!s.caught && (
                 <p
                   className="absolute inset-0 flex items-center justify-center text-3xl font-bold text-[#f2ead8]/85"
-                  style={{ fontFamily: SERIF }}
+                 
                 >
                   ？
                 </p>
@@ -2926,7 +2925,7 @@ function CatchCard({
   const [swapOpen, setSwapOpen] = useState(false);
   return (
     <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#141a33]/55 p-4 pb-6">
-      <div className="catch-card-in catch-card max-h-full w-full max-w-md overflow-y-auto rounded-2xl bg-[#1e2747]/97 p-5 shadow-2xl landscape:max-w-lg landscape:p-4">
+      <div className="catch-card-in catch-card max-h-full w-full max-w-md panel-scroll overflow-y-auto rounded-2xl bg-[#1e2747]/97 p-5 shadow-2xl landscape:max-w-lg landscape:p-4">
         <p className="text-xs tracking-widest text-[#ffb84d]">
           {isNew
             ? "図鑑に新しい種！"
@@ -2936,7 +2935,7 @@ function CatchCard({
                 ? `新しい型：${morph.label}！`
                 : "捕れた！"}
         </p>
-        <h2 className="mt-1 text-2xl font-bold" style={{ fontFamily: SERIF }}>
+        <h2 className="mt-1 text-2xl font-bold">
           {species.name}
         </h2>
         <p className="text-xs text-[#b9b4a4]">
@@ -3083,7 +3082,7 @@ function CatchCard({
                     <div className="min-w-0 flex-1">
                       <p
                         className="truncate text-sm font-bold"
-                        style={{ fontFamily: SERIF }}
+                       
                       >
                         {cageCount > 1 ? `カゴ${item.cageIndex + 1}・` : ""}
                         {sp.name}

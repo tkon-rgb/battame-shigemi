@@ -2,6 +2,13 @@
 @import "tailwindcss-safe-area";
 
 @theme {
+  /* One font stack for the whole game (v0.6.6): headings used to
+     be a Mincho serif while body text was the default sans, and
+     the Tamozon screen differed again. Everything — title, HUD,
+     panels, Tamozon — now uses this system stack; no web font is
+     loaded. */
+  --font-sans: system-ui, -apple-system, "Hiragino Sans",
+    "Hiragino Kaku Gothic ProN", "Yu Gothic", "Noto Sans JP", sans-serif;
   --text-xs: 12px;
   --text-xs--line-height: 16px;
   --text-sm: 14px;
@@ -45,6 +52,41 @@
   button, [role="button"], select, summary, input:not([type="checkbox"], [type="radio"]) {
     min-height: 2rem;
   }
+}
+
+/* Scroll lock (v0.6.6): the game is one fixed screen, but some
+   browsers still scroll or rubber-band the page behind it (the
+   100dvh column resizes with the address bar, and a drag that
+   starts on the HUD or title chains to the document). Pin
+   html/body/#root to the viewport and swallow overscroll, so
+   nothing outside a panel can move. Panels that genuinely scroll
+   （図鑑・道具・注文・遊び方・捕獲カード) opt back in with
+   .panel-scroll below; touch-action on body does not block them
+   because the gesture's touch-action is intersected only up to
+   the nearest scroll container, which is the panel itself. */
+html,
+body,
+#root {
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+body {
+  font-family: var(--font-sans);
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  margin: 0;
+  /* No page scroll, pinch zoom or double-tap zoom from game-area
+     touches. Buttons keep working: touch-action only decides
+     which gestures the browser handles itself. */
+  touch-action: none;
+  -webkit-text-size-adjust: 100%;
+}
+.panel-scroll {
+  touch-action: pan-y;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
 }
 
 /* Catch celebration: banner pops while the net action plays in-world,
