@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.7.2";
+const APP_VERSION = "0.7.3";
 
 
 /**
@@ -2976,9 +2976,9 @@ function CatchCard({
   // in exchange, inside the card.
   const [swapOpen, setSwapOpen] = useState(false);
   return (
-    <div className="absolute inset-0 z-30 flex items-end justify-center bg-[#141a33]/55 p-4 pb-6">
+    <div className="catch-overlay absolute inset-0 z-30 flex items-end justify-center bg-[#141a33]/55 p-4 pb-6">
       <div className="catch-card-in catch-card max-h-full w-full max-w-md panel-scroll overflow-y-auto rounded-2xl bg-[#1e2747]/97 p-5 shadow-2xl landscape:max-w-lg landscape:p-4">
-        <p className="text-xs tracking-widest text-[#ffb84d]">
+        <p className="catch-kicker text-xs tracking-widest text-[#ffb84d]">
           {isNew
             ? "図鑑に新しい種！"
             : morph?.rare
@@ -2987,14 +2987,14 @@ function CatchCard({
                 ? `新しい型：${morph.label}！`
                 : "捕れた！"}
         </p>
-        <h2 className="mt-1 text-2xl font-bold">
+        <h2 className="catch-name mt-1 text-2xl font-bold">
           {species.name}
         </h2>
-        <p className="text-xs text-[#b9b4a4]">
+        <p className="catch-sci text-xs text-[#b9b4a4]">
           {species.scientific}／{orderOf(species)}・{species.family}
         </p>
         {morph && (
-          <p className="mt-2">
+          <p className="catch-morph mt-2">
             <span
               className={`rounded-full px-3 py-1 text-sm font-bold ${
                 morph.rare
@@ -3025,10 +3025,10 @@ function CatchCard({
             draggable={false}
           />
         </div>
-        <p className="mt-1 text-right text-[11px] text-[#8f8a7c]">
+        <p className="catch-photo-credit mt-1 text-right text-[11px] text-[#8f8a7c]">
           {morph?.photoCredit ?? species.photoCredit}
         </p>
-        <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
+        <dl className="catch-stats mt-3 grid grid-cols-2 gap-x-4 gap-y-1.5 text-sm">
           <div className="flex justify-between">
             <dt className="text-[#b9b4a4]">体長</dt>
             <dd className="font-semibold tabular-nums">{result.sizeMm.toFixed(1)} mm</dd>
@@ -3056,7 +3056,7 @@ function CatchCard({
           </div>
         </dl>
         {points && (
-          <p className="mt-3 rounded-xl bg-[#ffb84d]/14 px-3 py-2 text-sm text-[#f2ead8]">
+          <p className="catch-points mt-3 rounded-xl bg-[#ffb84d]/14 px-3 py-2 text-sm text-[#f2ead8]">
             <span className="font-bold text-[#ffb84d]">
               記録{points.recordPoints}ポイント
             </span>
@@ -3069,14 +3069,14 @@ function CatchCard({
                 （新しい型ボーナス）
               </span>
             ) : null}
-            <span className="mt-0.5 block text-xs text-[#b9b4a4]">
+            <span className="catch-points-note mt-0.5 block text-xs text-[#b9b4a4]">
               {cageFull
                 ? `かごがいっぱい（${cage.length}/${cageCapacity * cageCount}匹）`
                 : "家の図鑑で記録するとポイントになる"}
             </span>
           </p>
         )}
-        <p className="mt-3 text-sm leading-relaxed text-[#d8d2c0]">
+        <p className="catch-song mt-3 text-sm leading-relaxed text-[#d8d2c0]">
           {species.song ?? species.ecology}
         </p>
         {species.audioUrl && (
@@ -3085,7 +3085,7 @@ function CatchCard({
             aria-label={`${species.name}の声を聴く`}
             aria-pressed={playingClip}
             onClick={onPlayClip}
-            className={`mt-3 w-full rounded-xl py-2.5 text-sm font-bold ${
+            className={`catch-audio mt-3 w-full rounded-xl py-2.5 text-sm font-bold ${
               playingClip
                 ? "bg-[#87a860] text-[#14240c]"
                 : "bg-[#232a4a] text-[#ffb84d]"
@@ -3095,23 +3095,23 @@ function CatchCard({
           </button>
         )}
         {species.credit && (
-          <p className="mt-1.5 text-[11px] leading-relaxed text-[#8f8a7c]">
+          <p className="catch-credit mt-1.5 text-[11px] leading-relaxed text-[#8f8a7c]">
             {species.credit}
           </p>
         )}
-        {error && <p className="mt-2 text-sm text-[#ff9a7a]">{error}</p>}
+        {error && <p className="catch-error mt-2 text-sm text-[#ff9a7a]">{error}</p>}
         {recordFailed ? (
           <button
             type="button"
             aria-label="図鑑に記録し直す"
             disabled={saving}
             onClick={() => onChoose("release")}
-            className="mt-4 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
+            className="catch-actions mt-4 w-full rounded-xl bg-[#ffb84d] py-3 text-base font-bold text-[#2a1e08] active:bg-[#f5a83a] disabled:opacity-60"
           >
             {saving ? "記録中…" : "もう一度記録する"}
           </button>
         ) : swapOpen ? (
-          <div className="mt-4">
+          <div className="catch-actions catch-swap mt-4">
             <p className="text-sm font-bold text-[#f2ead8]">
               どれと入れ替える？
             </p>
@@ -3187,7 +3187,7 @@ function CatchCard({
           </div>
         ) : (
           <div
-            className={`mt-4 grid gap-3 ${cageCount > 1 && !cageFull ? "grid-cols-3" : "grid-cols-2"}`}
+            className={`catch-actions mt-4 grid gap-3 ${cageCount > 1 && !cageFull ? "grid-cols-3" : "grid-cols-2"}`}
           >
             {cageFull ? (
               <button

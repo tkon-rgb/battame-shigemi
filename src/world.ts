@@ -995,8 +995,8 @@ function groundTexture(): THREE.CanvasTexture {
   // base under the low lawn tufts, with faint mowing stripes.
   // The flower beds stay soil, and the dirt path painted below
   // crosses the side garden to the west-facing door.
-  softRect(11.25, 13.35, 23.65, 18.95, [92, 138, 66, 0.88], 0.55);
-  softRect(11.25, 24.15, 23.65, 25.85, [96, 140, 68, 0.82], 0.55);
+  softRect(11.25, 13.35, 23.65, 18.95, [74, 120, 56, 0.9], 0.55);
+  softRect(11.25, 24.15, 23.65, 25.85, [78, 124, 58, 0.86], 0.55);
   mottle(11.4, 13.5, 23.5, 18.8, 60, 0.5, 1.4, [
     [104, 150, 74, 0.16], [80, 126, 58, 0.16],
   ]);
@@ -1010,6 +1010,19 @@ function groundTexture(): THREE.CanvasTexture {
       g.fillRect(px(x), pz(z0), px(x + 0.78) - px(x), pz(z1) - pz(z0));
     }
   }
+  // Fine blade grain over the mown lawn (v0.7.3): thousands of
+  // short strokes in close greens so the ground itself reads as
+  // cut grass between the 3D blades, instead of flat paint with
+  // tufts standing on it. Flower beds repaint over this below.
+  strokes(11.3, 13.4, 23.6, 18.9, 9000, 0.05, 0.14, [
+    [62, 104, 46, 1], [88, 132, 58, 1], [112, 152, 72, 1], [74, 118, 52, 1],
+  ], 0.3);
+  strokes(11.3, 24.2, 23.6, 25.8, 2600, 0.05, 0.14, [
+    [62, 104, 46, 1], [88, 132, 58, 1], [112, 152, 72, 1],
+  ], 0.3);
+  strokes(11.3, 19.2, 16.0, 24.1, 2200, 0.05, 0.15, [
+    [62, 104, 46, 1], [92, 134, 60, 1], [116, 150, 74, 1],
+  ], 0.28);
   // Flower beds: soil with a soft rim, mulchy grain
   for (const [x0, z0, x1, z1] of [
     [12.35, 14.05, 17.15, 16.55],
@@ -1137,12 +1150,15 @@ function groundTexture(): THREE.CanvasTexture {
   // bare gravel by the bank, dry ground strip north of them.
   // Paddy: wet mud with standing-water sheen and grassy levees
   // around the two plots, so it reads as 田んぼ from above.
-  softRect(-19.4, 26.6, -6.6, 32.4, [74, 96, 74, 0.92], 0.9);
+  // Wet mud, but kept in the meadow's value range: the old
+  // blue-green [74,96,74] showed around the plots as a dark
+  // navy frame wherever the levee ridge did not cover it.
+  softRect(-19.4, 26.6, -6.6, 32.4, [94, 112, 72, 0.9], 0.9);
   mottle(-19.2, 26.8, -6.8, 32.2, 110, 0.5, 1.5, [
-    [96, 118, 104, 0.3], [62, 84, 66, 0.3], [116, 134, 116, 0.22],
+    [112, 128, 92, 0.3], [80, 100, 66, 0.3], [128, 142, 104, 0.22],
   ]);
   speckle(-19.2, 26.8, -6.8, 32.2, 1500, 0.03, 0.08, [
-    [58, 76, 60, 1], [104, 124, 104, 1],
+    [74, 94, 62, 1], [118, 134, 100, 1],
   ], 0.14, 0.32);
   const levee: RGBA = [128, 142, 84, 0.85];
   path([[-19.2, 26.85], [-6.8, 26.85]], 0.42, levee, 0.35);
@@ -1159,13 +1175,18 @@ function groundTexture(): THREE.CanvasTexture {
     [110, 134, 64, 1], [168, 186, 104, 1], [178, 160, 110, 1],
   ], 0.14, 0.32);
   // Southeast short grass: dry yellow-green, patchy
-  softRect(10.8, 26.2, 23.4, 31.0, [150, 164, 88, 0.68], 1.5);
+  softRect(10.8, 26.2, 23.4, 31.0, [112, 140, 70, 0.8], 1.5);
   mottle(11.2, 26.6, 23, 30.7, 110, 0.5, 1.5, [
     [164, 176, 96, 0.2], [132, 150, 76, 0.2], [172, 164, 104, 0.16],
   ]);
   speckle(11.2, 26.6, 23, 30.7, 1800, 0.03, 0.08, [
-    [120, 140, 68, 1], [180, 192, 112, 1],
+    [96, 124, 58, 1], [150, 168, 92, 1],
   ], 0.14, 0.3);
+  // Blade grain in the short grass too, with a dry minority so
+  // it stays sun-bleached at the edges without going pale.
+  strokes(11.2, 26.5, 23.2, 30.8, 7000, 0.06, 0.17, [
+    [78, 116, 52, 1], [104, 140, 64, 1], [132, 158, 80, 1], [158, 156, 96, 1],
+  ], 0.3);
   // Bare gravel by the south bank （イボバッタ's ground): grey-tan
   // riverbank shingle, not beige matting. Broad sand/grey drift,
   // thousands of pebble-sized grains, a sparse scatter of larger
@@ -1198,6 +1219,14 @@ function groundTexture(): THREE.CanvasTexture {
     [190, 172, 110, 1], [156, 152, 92, 1], [128, 142, 80, 1],
   ], 0.34);
 
+  // Blade grain across the meadows so gaps between weed clumps
+  // read as grass, not flat ground (paths repaint over this).
+  strokes(-19.2, -13.8, -4.1, 23.4, 7000, 0.08, 0.22, [
+    [84, 122, 56, 1], [112, 146, 70, 1], [138, 160, 86, 1],
+  ], 0.24);
+  strokes(-4.1, -13.4, 11.1, 23.4, 7000, 0.08, 0.22, [
+    [76, 116, 52, 1], [104, 140, 66, 1], [130, 154, 82, 1],
+  ], 0.24);
   // Dirt paths, painted last over the habitats: south bank up the
   // mountain slope into the forest, branch east along the
   // front-garden fence, then a spur north through the gate to the
@@ -1408,8 +1437,8 @@ function shallowTexture(): THREE.CanvasTexture {
  * field / hedge bases / forest edge grow tall, the southeast
  * short grass stays low, and the mountain forest floor gets only
  * sparse undergrowth. Heights and widths below are real metres;
- * counts sum to 5,985 tufts across two InstancedMeshes (lawn
- * and tall weed). The tufts are narrower and far denser than
+ * counts sum to about 7,100 tufts across two InstancedMeshes
+ * (lawn and tall weed). The tufts are narrower and far denser than
  * the first spread (2,800 wide tufts): from overhead each wide
  * tuft stood alone and its crossed cards read as a starfish,
  * so now neighbouring tufts overlap into a continuous sward
@@ -1461,9 +1490,9 @@ const GRASS_ZONES: GrassZone[] = [
     // broadleaf plants stay clear of tufts.
     name: "front garden lawn",
     kind: "lawn",
-    count: 420,
+    count: 760,
     x0: 11.45, x1: 23.55, z0: 13.45, z1: 18.85,
-    height: [0.1, 0.16], width: [0.5, 0.64],
+    height: [0.1, 0.16], width: [0.36, 0.48],
     hue: [0.245, 0.285], saturation: [0.3, 0.44], lightness: [0.8, 0.94],
     tilt: 0.035,
     accept: (x, z) =>
@@ -1481,9 +1510,9 @@ const GRASS_ZONES: GrassZone[] = [
     // by the global exclusions / accept below.
     name: "front garden south lawn",
     kind: "lawn",
-    count: 300,
+    count: 480,
     x0: 11.2, x1: 23.3, z0: 24.2, z1: 25.8,
-    height: [0.1, 0.16], width: [0.5, 0.64],
+    height: [0.1, 0.16], width: [0.36, 0.48],
     hue: [0.245, 0.285], saturation: [0.3, 0.44], lightness: [0.8, 0.94],
     tilt: 0.035,
     accept: (x, z) =>
@@ -1495,9 +1524,9 @@ const GRASS_ZONES: GrassZone[] = [
     // West side garden beside the house.
     name: "side garden lawn",
     kind: "lawn",
-    count: 120,
+    count: 220,
     x0: 11.2, x1: 16.1, z0: 19.2, z1: 24.1,
-    height: [0.12, 0.22], width: [0.52, 0.66],
+    height: [0.12, 0.22], width: [0.38, 0.5],
     hue: [0.235, 0.285], saturation: [0.3, 0.46], lightness: [0.78, 0.94],
     tilt: 0.045,
   },
@@ -1505,7 +1534,7 @@ const GRASS_ZONES: GrassZone[] = [
     // West grass field: the tall meadow the susuki rise from.
     name: "west grass field",
     kind: "weed",
-    count: 1350,
+    count: 1900,
     x0: -19.2, x1: -4.1, z0: -13.8, z1: 12.1,
     height: [0.48, 0.78], width: [0.52, 0.72],
     hue: [0.205, 0.27], saturation: [0.34, 0.56], lightness: [0.72, 0.96],
@@ -1546,7 +1575,7 @@ const GRASS_ZONES: GrassZone[] = [
     // Central meadow either side of the dirt path, up to the hedge.
     name: "central meadow",
     kind: "weed",
-    count: 900,
+    count: 1250,
     x0: -4.1, x1: 7.55, z0: -13.4, z1: 23.45,
     height: [0.34, 0.62], width: [0.48, 0.66],
     hue: [0.215, 0.28], saturation: [0.34, 0.54], lightness: [0.72, 0.95],
@@ -1556,7 +1585,7 @@ const GRASS_ZONES: GrassZone[] = [
     // Meadow between the hedge / crop field and the garden fence.
     name: "garden approach meadow",
     kind: "weed",
-    count: 210,
+    count: 280,
     x0: 7.55, x1: 11.15, z0: 12.2, z1: 23.45,
     height: [0.32, 0.58], width: [0.46, 0.64],
     hue: [0.22, 0.285], saturation: [0.33, 0.52], lightness: [0.72, 0.94],
@@ -1568,7 +1597,7 @@ const GRASS_ZONES: GrassZone[] = [
     // two strips beside it.
     name: "hedge bases",
     kind: "weed",
-    count: 250,
+    count: 330,
     x0: 7.35, x1: 10.65, z0: -12.3, z1: 12.3,
     height: [0.42, 0.72], width: [0.48, 0.66],
     hue: [0.23, 0.3], saturation: [0.33, 0.52], lightness: [0.7, 0.92],
@@ -1579,7 +1608,7 @@ const GRASS_ZONES: GrassZone[] = [
     // kudzu mounds and broadleaf plants.
     name: "forest edge",
     kind: "weed",
-    count: 720,
+    count: 950,
     x0: -19.3, x1: 22.9, z0: -19.3, z1: -13.2,
     height: [0.45, 0.8], width: [0.5, 0.7],
     hue: [0.235, 0.305], saturation: [0.32, 0.5], lightness: [0.68, 0.9],
@@ -1596,7 +1625,7 @@ const GRASS_ZONES: GrassZone[] = [
     // leaf litter, not a meadow up the slope.
     name: "mountain undergrowth",
     kind: "weed",
-    count: 300,
+    count: 380,
     x0: -19.3, x1: 22.9, z0: -32.9, z1: -19.3,
     height: [0.24, 0.5], width: [0.44, 0.62],
     hue: [0.24, 0.31], saturation: [0.3, 0.46], lightness: [0.62, 0.84],
@@ -1607,9 +1636,9 @@ const GRASS_ZONES: GrassZone[] = [
     // bare gravel begins.
     name: "southeast short grass",
     kind: "lawn",
-    count: 520,
+    count: 900,
     x0: 11.15, x1: 23.2, z0: 26.45, z1: 30.6,
-    height: [0.18, 0.3], width: [0.48, 0.62],
+    height: [0.18, 0.3], width: [0.38, 0.52],
     hue: [0.2, 0.26], saturation: [0.36, 0.54], lightness: [0.74, 0.95],
     tilt: 0.06,
   },
@@ -1621,7 +1650,7 @@ const GRASS_ZONES: GrassZone[] = [
     kind: "lawn",
     count: 120,
     x0: 13.9, x1: 23.0, z0: 30.15, z1: 31.9,
-    height: [0.12, 0.26], width: [0.4, 0.56],
+    height: [0.12, 0.26], width: [0.34, 0.46],
     hue: [0.15, 0.22], saturation: [0.3, 0.46], lightness: [0.68, 0.9],
     tilt: 0.08,
   },
@@ -1640,9 +1669,9 @@ const GRASS_ZONES: GrassZone[] = [
     // Short grass on the crop field's west margin, beside the hedge.
     name: "crop west margin",
     kind: "lawn",
-    count: 150,
+    count: 240,
     x0: 10.7, x1: 11.65, z0: -11.5, z1: 10.8,
-    height: [0.2, 0.34], width: [0.46, 0.6],
+    height: [0.2, 0.34], width: [0.38, 0.5],
     hue: [0.21, 0.27], saturation: [0.34, 0.52], lightness: [0.72, 0.94],
     tilt: 0.07,
   },
@@ -2183,296 +2212,123 @@ function soilMoundGeometry(
 }
 
 /**
- * One small alpha-cutout texture atlas shared by every grass
- * tuft, drawn once on a 512x256 canvas instead of shipping an
- * image asset. The left half is lawn: many thin blades standing
- * almost straight up, crowding toward the card's middle and
- * shortening toward its edges, so a short tuft is a soft
- * vertical thicket with no radiating tips. The right half is
- * tall weed, and it grows the way a real clump does — like a
- * hair transplant: every blade roots in one tight crown at the
- * card's bottom centre, rises, then arcs outward and droops,
- * dozens of thin lines of uneven length, reach and droop
- * spreading from the one base. The lines stay thin and their
- * lengths and directions irregular, so even though a weed tuft
- * spreads, it never resolves into the solid symmetric arms that
- * made the first spread read as starfish from overhead. Tips
- * are kept muted so tuft tops blend into the ground instead of
- * glowing against it. A few transparent pixels of gutter
- * separate the halves so mipmaps do not bleed one into the
- * other; the geometry's UVs stay inside its own half.
- */
-function grassBladeTexture(): THREE.CanvasTexture {
-  const size = 256;
-  const canvas = document.createElement("canvas");
-  canvas.width = size * 2;
-  canvas.height = size;
-  const g = canvas.getContext("2d") as CanvasRenderingContext2D;
-  const rand = seededRandom(0x5eed);
-  const gradient = g.createLinearGradient(0, size, 0, 0);
-  gradient.addColorStop(0, "#1f3818");
-  gradient.addColorStop(0.38, "#3a5c29");
-  gradient.addColorStop(0.72, "#5f8a3f");
-  gradient.addColorStop(1, "#87ab5c");
-
-  // Lawn blades get a lighter gradient than weed: squashed to
-  // 10-16cm, the weed gradient's dark root dominated and the
-  // tufts read as dark scratches on the mown ground.
-  const lawnGradient = g.createLinearGradient(0, size, 0, 0);
-  lawnGradient.addColorStop(0, "#2f4f27");
-  lawnGradient.addColorStop(0.38, "#4f7a38");
-  lawnGradient.addColorStop(0.72, "#719c4c");
-  lawnGradient.addColorStop(1, "#93b765");
-
-  /** One upright lawn blade, base at (baseX, bottom). */
-  const drawBlade = (
-    baseX: number,
-    height: number,
-    lean: number,
-    width: number,
-    alpha: number,
-  ) => {
-    const baseY = size + 4;
-    const tipX = baseX + lean;
-    const tipY = size - height;
-    g.globalAlpha = alpha;
-    g.fillStyle = lawnGradient;
-    g.beginPath();
-    g.moveTo(baseX - width / 2, baseY);
-    g.quadraticCurveTo(
-      baseX - width * 0.28 + lean * 0.18,
-      baseY - height * 0.58,
-      tipX,
-      tipY,
-    );
-    g.quadraticCurveTo(
-      baseX + width * 0.28 + lean * 0.18,
-      baseY - height * 0.58,
-      baseX + width / 2,
-      baseY,
-    );
-    g.closePath();
-    g.fill();
-    // A pale centre vein keeps individual blades readable up close.
-    g.strokeStyle = "rgba(232,246,184,0.18)";
-    g.lineWidth = 0.8;
-    g.beginPath();
-    g.moveTo(baseX, baseY);
-    g.quadraticCurveTo(baseX + lean * 0.22, baseY - height * 0.58, tipX, tipY);
-    g.stroke();
-  };
-
-  /**
-   * One weed blade: roots at baseX, rises to `peak`, then arcs
-   * out to baseX + lean and droops `drop` below the peak. The
-   * blade is a tapered ribbon along a cubic curve, widest at
-   * the root and narrowing to the tip.
-   */
-  const drawArcBlade = (
-    baseX: number,
-    peak: number,
-    lean: number,
-    drop: number,
-    width: number,
-    alpha: number,
-  ) => {
-    const p0: [number, number] = [baseX, size + 4];
-    const p1: [number, number] = [baseX + lean * 0.08, size - peak * 0.72];
-    const p2: [number, number] = [baseX + lean * 0.72, size - peak];
-    const p3: [number, number] = [baseX + lean, size - peak + drop];
-    const steps = 7;
-    const left: [number, number][] = [];
-    const right: [number, number][] = [];
-    const spine: [number, number][] = [];
-    for (let i = 0; i <= steps; i++) {
-      const t = i / steps;
-      const mt = 1 - t;
-      const x =
-        mt * mt * mt * p0[0] + 3 * mt * mt * t * p1[0] +
-        3 * mt * t * t * p2[0] + t * t * t * p3[0];
-      const y =
-        mt * mt * mt * p0[1] + 3 * mt * mt * t * p1[1] +
-        3 * mt * t * t * p2[1] + t * t * t * p3[1];
-      const dx =
-        3 * mt * mt * (p1[0] - p0[0]) + 6 * mt * t * (p2[0] - p1[0]) +
-        3 * t * t * (p3[0] - p2[0]);
-      const dy =
-        3 * mt * mt * (p1[1] - p0[1]) + 6 * mt * t * (p2[1] - p1[1]) +
-        3 * t * t * (p3[1] - p2[1]);
-      const len = Math.hypot(dx, dy) || 1;
-      const half = (width / 2) * Math.pow(1 - t, 0.6);
-      left.push([x + (-dy / len) * half, y + (dx / len) * half]);
-      right.push([x - (-dy / len) * half, y - (dx / len) * half]);
-      spine.push([x, y]);
-    }
-    g.globalAlpha = alpha;
-    g.fillStyle = gradient;
-    g.beginPath();
-    left.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
-    right.reverse().forEach(([x, y]) => g.lineTo(x, y));
-    g.closePath();
-    g.fill();
-    g.strokeStyle = "rgba(232,246,184,0.15)";
-    g.lineWidth = 0.7;
-    g.beginPath();
-    spine.forEach(([x, y], i) => (i === 0 ? g.moveTo(x, y) : g.lineTo(x, y)));
-    g.stroke();
-  };
-
-  // Left half — lawn. Blades crowd toward the card's middle
-  // (triangular spread) and shorten toward its edges, so the
-  // card fades out at both ends instead of finishing in a solid
-  // arm. Lean stays within a few degrees of vertical.
-  const bladeX = () => 14 + ((rand() + rand()) / 2) * (size - 28);
-  const edgeFade = (x: number) =>
-    1 - 0.38 * Math.abs(x - size / 2) / (size / 2);
-  // Broad, crowded blades: at lawn height the card is squashed
-  // flat, so thin sparse blades vanish into scratches; these
-  // overlap into a near-solid patch of cut grass.
-  for (let i = 0; i < 90; i++) {
-    const x = bladeX();
-    drawBlade(
-      x,
-      (135 + rand() * 80) * edgeFade(x),
-      (rand() - 0.5) * 26,
-      7 + rand() * 3,
-      0.85 + rand() * 0.15,
-    );
-  }
-  for (let i = 0; i < 110; i++) {
-    const x = bladeX();
-    drawBlade(
-      x,
-      (168 + rand() * 78) * edgeFade(x),
-      (rand() - 0.5) * 32,
-      5.5 + rand() * 2.5,
-      0.92 + rand() * 0.08,
-    );
-  }
-
-  // Right half — tall weed. Every blade roots in the one tight
-  // crown at the bottom centre; most arc out and droop, a
-  // quarter stay near upright in the middle of the clump, and
-  // no two share a length, reach or droop, so the fan has no
-  // clean envelope to read as arms.
-  const ox = size;
-  const crownX = () =>
-    ox + size / 2 + ((rand() + rand() + rand()) / 3 - 0.5) * 84;
-  const weedBlade = (width: number, alpha: number) => {
-    const baseX = crownX();
-    let lean: number;
-    let peak: number;
-    let drop: number;
-    if (rand() < 0.25) {
-      lean = (rand() - 0.5) * 40;
-      peak = 185 + rand() * 62;
-      drop = rand() * 14;
-    } else {
-      const dir = rand() < 0.5 ? -1 : 1;
-      lean = dir * (20 + Math.pow(rand(), 1.35) * 100);
-      peak = 145 + rand() * 92;
-      drop = Math.abs(lean) * (0.22 + rand() * 0.55);
-    }
-    // Keep tips inside this half of the atlas.
-    lean = Math.max(ox + 8 - baseX, Math.min(ox + size - 8 - baseX, lean));
-    drawArcBlade(baseX, peak, lean, drop, width, alpha);
-  };
-  for (let i = 0; i < 52; i++) weedBlade(4 + rand() * 2, 0.78 + rand() * 0.14);
-  for (let i = 0; i < 58; i++) weedBlade(3.2 + rand() * 1.6, 0.9 + rand() * 0.1);
-  g.globalAlpha = 1;
-
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
-}
-
-/**
- * One grass tuft: three blade-textured cards crossed at
- * irregular angles, UV-mapped to its half of the texture atlas.
- * Each card is duplicated with the opposite winding, so both
- * faces render with upward normals (even lighting like the
- * ground, instead of one bright card and one near-black card)
- * while the material stays opaque alpha-cutout.
+ * One grass tuft built from real blades (v0.7.3), replacing the
+ * crossed alpha cards. The cards were the odd ones out after
+ * the rest of the vegetation was rebuilt as geometry: squashed
+ * to lawn height, a card's width stayed full-size while its
+ * height collapsed, so from overhead every tuft flattened into
+ * bright crossed strokes — a field of starfish on flat paint,
+ * worst in the southeast short grass.
  *
- * The first version crossed three identical cards at exactly 60
- * degrees and bowed each one outward, which from overhead drew
- * a perfect six-armed star — a field of starfish. So nothing
- * here is symmetric: crossing angles are uneven, each card has
- * its own width and height, and their centres are offset so
- * they share no common middle to radiate from. A lawn tuft's
- * cards stay near vertical (bow of at most 2cm), projecting to
- * thin broken lines from above. A weed tuft's cards bow
- * outward 10-15cm toward the top, giving the clump its spread
- * and droop in three dimensions; overhead that footprint is
- * safe now because the texture on it is dozens of thin arcing
- * lines from one crown, not a solid arm. One column and three
- * rows per card keep a tuft at 36 triangles, so the denser
- * spread costs fewer triangles than the old 2,800 wide tufts.
+ * Now a lawn tuft is ~30 individual tapered blades rooting
+ * across an irregular patch, nearly upright with uneven lean
+ * and height (mown, but not stamped), and a weed tuft is ~18
+ * broader leaves rooting in one crown, rising then arcing out
+ * and drooping like the rice and bamboo leaves elsewhere.
+ * Vertex colours run dark at the root to a muted tip; instance
+ * colours only nudge hue and brightness. Geometry is modelled
+ * at true size (lawn 0.16m tall, weed 0.58m) so instance
+ * scaling stays near 1 and blades never flatten sideways.
+ * One triangle per lawn blade and four per weed leaf keep the
+ * whole spread near the old card triangle count, in the same
+ * two instanced draw calls.
  */
 function grassTuftGeometry(kind: "lawn" | "weed"): THREE.BufferGeometry {
-  const cols = 1;
-  const rows = 3;
+  const rand = seededRandom(kind === "lawn" ? 0x1a44 : 0x9eed);
   const positions: number[] = [];
   const normals: number[] = [];
-  const uvs: number[] = [];
+  const colors: number[] = [];
   const indices: number[] = [];
+  const root = new THREE.Color(kind === "lawn" ? "#2c4a22" : "#2e4d24");
+  const mid = new THREE.Color(kind === "lawn" ? "#4c7534" : "#557c38");
+  const tip = new THREE.Color(kind === "lawn" ? "#7ba352" : "#86ad58");
+  const c = new THREE.Color();
 
-  // angle, width, height, offset along the card, offset across
-  // it, outward bow at the tip — all metres except the angle.
-  // Lawn: widest card 0.64m, tallest 0.62m, near vertical.
-  // Weed: widest 0.74m, tallest 0.58m, bowing out into the
-  // clump's drooping spread. Instance scales are reckoned
-  // from those widest/tallest cards.
-  const cards: readonly (readonly [number, number, number, number, number, number])[] =
-    kind === "lawn"
-      ? [
-          [0, 0.64, 0.62, -0.015, 0.028, 0.02],
-          [1.24, 0.5, 0.54, 0.03, -0.035, 0.014],
-          [2.08, 0.57, 0.585, -0.025, 0.018, 0.017],
-        ]
-      : [
-          [0.1, 0.74, 0.58, -0.02, 0.03, 0.15],
-          [1.32, 0.58, 0.5, 0.035, -0.04, 0.1],
-          [2.18, 0.67, 0.55, -0.03, 0.02, 0.125],
-        ];
-  // This kind's half of the atlas, inside the gutter.
-  const u0 = kind === "lawn" ? 6 / 512 : 262 / 512;
-  const u1 = kind === "lawn" ? 250 / 512 : 506 / 512;
-  for (const [angle, width, height, along, across, bow] of cards) {
-    const cos = Math.cos(angle);
-    const sin = Math.sin(angle);
-    for (const flip of [false, true]) {
-      const base = positions.length / 3;
-      for (let row = 0; row <= rows; row++) {
-        const v = row / rows;
-        const y = height * v;
-        const localZ = across + bow * v * v;
-        for (let col = 0; col <= cols; col++) {
-          const u = col / cols;
-          const localX = (u - 0.5) * width + along;
-          positions.push(localX * cos + localZ * sin, y, -localX * sin + localZ * cos);
-          normals.push(0, 1, 0);
-          uvs.push(u0 + (u1 - u0) * u, v);
-        }
-      }
-      for (let row = 0; row < rows; row++) {
-        for (let col = 0; col < cols; col++) {
-          const a = base + row * (cols + 1) + col;
-          const b = a + 1;
-          const c = a + cols + 1;
-          const d = c + 1;
-          if (flip) indices.push(a, c, b, b, c, d);
-          else indices.push(a, b, c, b, d, c);
-        }
-      }
+  /** One blade: a tapered ribbon along a quadratic arc from
+   *  (bx,bz) leaning toward (lx,lz), peaking at `height` and
+   *  drooping `drop` at the tip. `segs` 1 = straight triangle. */
+  const blade = (
+    bx: number, bz: number, lx: number, lz: number,
+    height: number, drop: number, width: number, segs: number,
+    shade: number,
+  ) => {
+    // Ribbon width runs across the lean direction, with a
+    // random twist so blades catch light at varied angles.
+    const leanLen = Math.hypot(lx, lz) || 1;
+    const twist = (rand() - 0.5) * 1.6;
+    const px = (-lz / leanLen) * Math.cos(twist);
+    const pz = (lx / leanLen) * Math.cos(twist);
+    const base = positions.length / 3;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const bend = t * t;
+      const x = bx + lx * bend;
+      const z = bz + lz * bend;
+      const y = height * t - drop * bend;
+      const half = (width / 2) * Math.pow(1 - t, 0.55) * (t === 1 ? 0.06 : 1);
+      positions.push(x - px * half, y, z - pz * half);
+      positions.push(x + px * half, y, z + pz * half);
+      // Upward normals: even ground-like lighting, no black blades.
+      normals.push(0, 1, 0, 0, 1, 0);
+      c.copy(root).lerp(t < 0.55 ? mid : tip, t < 0.55 ? t / 0.55 : (t - 0.55) / 0.45);
+      const v = shade * (0.92 + rand() * 0.16);
+      colors.push(c.r * v, c.g * v, c.b * v, c.r * v, c.g * v, c.b * v);
+    }
+    for (let i = 0; i < segs; i++) {
+      const a = base + i * 2;
+      indices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+    }
+  };
+
+  if (kind === "lawn") {
+    // Blades root across the whole patch (not one crown), lean
+    // a few cm in unrelated directions, and vary in height so
+    // no tuft outline survives from overhead. A few taller
+    // blades and dry ones break the mown uniformity.
+    for (let i = 0; i < 30; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = Math.sqrt(rand());
+      const bx = Math.cos(a) * r * 0.23;
+      const bz = Math.sin(a) * r * 0.18;
+      const leanA = rand() * Math.PI * 2;
+      const lean = 0.015 + rand() * 0.055;
+      const tall = rand() < 0.12;
+      blade(
+        bx, bz,
+        Math.cos(leanA) * lean, Math.sin(leanA) * lean,
+        tall ? 0.17 + rand() * 0.05 : 0.1 + rand() * 0.06,
+        rand() * 0.012,
+        0.02 + rand() * 0.012,
+        1,
+        rand() < 0.1 ? 1.25 : 1,
+      );
+    }
+  } else {
+    // Crown clump: broad leaves arc out and droop, a quarter
+    // stay near upright in the middle. No seed stems — a bare
+    // stalk with a tip reads as a spear stuck in the field.
+    for (let i = 0; i < 15; i++) {
+      const a = rand() * Math.PI * 2;
+      const r = Math.sqrt(rand()) * 0.055;
+      const upright = rand() < 0.25;
+      const lean = upright ? 0.03 + rand() * 0.07 : 0.13 + rand() * 0.21;
+      const height = upright ? 0.46 + rand() * 0.14 : 0.36 + rand() * 0.2;
+      blade(
+        Math.cos(a) * r, Math.sin(a) * r,
+        Math.cos(a) * lean, Math.sin(a) * lean,
+        height,
+        upright ? rand() * 0.03 : 0.08 + rand() * 0.16,
+        0.048 + rand() * 0.022,
+        2,
+        1,
+      );
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
-  geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeBoundingSphere();
   return geo;
@@ -3392,9 +3248,9 @@ export function buildWorld(scene: THREE.Scene): World {
   const color = new THREE.Color();
   const grassTime = { value: 0 };
   const grassMat = new THREE.MeshStandardMaterial({
-    map: grassBladeTexture(),
     roughness: 1,
-    alphaTest: 0.34,
+    vertexColors: true,
+    side: THREE.DoubleSide,
   });
   grassMat.onBeforeCompile = (shader) => {
     shader.uniforms.uGrassTime = grassTime;
@@ -3402,7 +3258,7 @@ export function buildWorld(scene: THREE.Scene): World {
       "#include <begin_vertex>",
       `#include <begin_vertex>
       {
-        float grassBend = pow(clamp(position.y / 0.62, 0.0, 1.0), 2.0);
+        float grassBend = pow(clamp(position.y / 0.5, 0.0, 1.0), 2.0);
         #ifdef USE_INSTANCING
           float grassPhase = instanceMatrix[3].x * 0.73 + instanceMatrix[3].z * 1.17;
           float grassSway = clamp(length(instanceMatrix[1].xyz), 0.14, 1.2);
@@ -3442,15 +3298,16 @@ export function buildWorld(scene: THREE.Scene): World {
     // Deterministic layout: the same lawn, meadow and forest-edge
     // tufts every visit, at each zone's own height and density.
     // Zone heights/widths in metres become instance scales
-    // directly, reckoned from each kind's widest/tallest card
-    // (lawn 0.64/0.62m, weed 0.74/0.58m).
+    // directly, reckoned from each kind's modelled size
+    // (lawn patch 0.46m across / 0.16m tall, weed clump
+    // 0.72m across / 0.58m tall).
     const rand = seededRandom(20261218);
     const range = (r: readonly [number, number]) => r[0] + rand() * (r[1] - r[0]);
     const placed: Record<"lawn" | "weed", number> = { lawn: 0, weed: 0 };
     for (const zone of GRASS_ZONES) {
       const mesh = grassMeshes[zone.kind];
-      const nominalWidth = zone.kind === "lawn" ? 0.64 : 0.74;
-      const nominalHeight = zone.kind === "lawn" ? 0.62 : 0.58;
+      const nominalWidth = zone.kind === "lawn" ? 0.46 : 0.72;
+      const nominalHeight = zone.kind === "lawn" ? 0.16 : 0.58;
       let zonePlaced = 0;
       let attempts = 0;
       while (zonePlaced < zone.count && attempts < zone.count * 160) {
@@ -3475,9 +3332,14 @@ export function buildWorld(scene: THREE.Scene): World {
         );
         dummy.updateMatrix();
         mesh.setMatrixAt(placed[zone.kind], dummy.matrix);
-        // Pale tints multiply the blade texture: hue and brightness
-        // vary per tuft without darkening the painted gradient twice.
-        color.setHSL(range(zone.hue), range(zone.saturation), range(zone.lightness) - 0.06);
+        // Gentle tints multiply the blade vertex colours: hue
+        // drifts per tuft, brightness stays near 1 so the
+        // root-to-tip gradient is not darkened twice.
+        color.setHSL(
+          range(zone.hue),
+          range(zone.saturation) * 0.4,
+          0.75 + range(zone.lightness) * 0.28,
+        );
         mesh.setColorAt(placed[zone.kind], color);
         placed[zone.kind]++;
         zonePlaced++;
@@ -3495,18 +3357,74 @@ export function buildWorld(scene: THREE.Scene): World {
     grassTime.value = elapsedSeconds;
   };
 
-  // Susuki in the west field: a thin stalk with a pale plume on top.
-  // They grow up out of the grass as autumn comes on (setSusukiGrowth)
-  // instead of fading in — a half-transparent plume with no stalk
-  // reads as ghost grass floating over the field.
-  const plumeGeo = new THREE.ConeGeometry(0.085, 0.85, 5);
-  plumeGeo.translate(0, 0.72, 0);
+  // Susuki in the west field: a thin stalk topped by a soft
+  // feathery plume (v0.7.3). The old plume was a solid cone,
+  // which read as a spear stuck in the grassland; a real
+  // susuki head is dozens of fine branchlets fanning from the
+  // stalk top and drooping under their own weight, wider than
+  // it is solid, with no hard silhouette. They grow up out of
+  // the grass as autumn comes on (setSusukiGrowth) instead of
+  // fading in — a half-transparent plume with no stalk reads
+  // as ghost grass floating over the field.
+  const plumeGeo = (() => {
+    const rand = seededRandom(0x5051);
+    const positions: number[] = [];
+    const normals: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const baseCol = new THREE.Color("#a98f5f");
+    const tipCol = new THREE.Color("#d9c294");
+    const c = new THREE.Color();
+    // Branchlets root along the top 35cm of stalk, lower ones
+    // reaching widest and drooping most, upper ones shorter and
+    // more upright, so the head is a soft fan, not a cone.
+    for (let i = 0; i < 42; i++) {
+      const t0 = Math.pow(rand(), 1.3); // 0 low .. 1 high on the head
+      const y0 = 0.62 + t0 * 0.34;
+      // Branchlets fan mostly one way and droop, like a real
+      // head bowing over — radiating evenly read as a sparkler
+      // from overhead.
+      const a = (rand() - 0.5) * 2.3;
+      const reach = (0.22 - t0 * 0.12) * (0.7 + rand() * 0.6);
+      const rise = 0.16 - t0 * 0.05 + rand() * 0.06;
+      const droop = 0.1 + rand() * 0.14;
+      const width = 0.022 + rand() * 0.012;
+      const px = -Math.sin(a);
+      const pz = Math.cos(a);
+      const base = positions.length / 3;
+      const segs = 3;
+      for (let j = 0; j <= segs; j++) {
+        const t = j / segs;
+        const x = Math.cos(a) * reach * t * t;
+        const z = Math.sin(a) * reach * t * t;
+        const y = y0 + rise * t - droop * t * t;
+        const half = (width / 2) * Math.sin(Math.PI * (0.15 + 0.85 * t)) * (1 - t * 0.55);
+        positions.push(x - px * half, y, z - pz * half);
+        positions.push(x + px * half, y, z + pz * half);
+        normals.push(0, 1, 0, 0, 1, 0);
+        c.copy(baseCol).lerp(tipCol, t);
+        const v = 0.9 + rand() * 0.18;
+        colors.push(c.r * v, c.g * v, c.b * v, c.r * v, c.g * v, c.b * v);
+      }
+      for (let j = 0; j < segs; j++) {
+        const a2 = base + j * 2;
+        indices.push(a2, a2 + 1, a2 + 2, a2 + 1, a2 + 3, a2 + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("normal", new THREE.Float32BufferAttribute(normals, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+    geo.computeBoundingSphere();
+    return geo;
+  })();
   const plumeMat = new THREE.MeshStandardMaterial({
-    color: "#e8dcc0",
     roughness: 1,
-    flatShading: true,
+    vertexColors: true,
+    side: THREE.DoubleSide,
   });
-  const stalkGeo = new THREE.CylinderGeometry(0.014, 0.024, 0.8, 5);
+  const stalkGeo = new THREE.CylinderGeometry(0.007, 0.015, 0.8, 5);
   stalkGeo.translate(0, 0.4, 0);
   const stalkMat = new THREE.MeshStandardMaterial({
     color: "#8a8548",
@@ -3539,7 +3457,7 @@ export function buildWorld(scene: THREE.Scene): World {
     susukiStalks.visible = visible;
     if (!visible) return;
     // Width follows height partway so young plumes are slim shoots,
-    // not full-width cones squashed into the grass.
+    // not full-width fans squashed into the grass.
     const w = 0.45 + 0.55 * t;
     const d = new THREE.Object3D();
     for (let i = 0; i < susukiCount; i++) {
@@ -4029,8 +3947,15 @@ export function buildWorld(scene: THREE.Scene): World {
           cosA * r - tx * w, y, sinA * r - tz * w,
           cosA * r + tx * w, y, sinA * r + tz * w,
         );
-        const shade = 0.55 + t * 0.5;
-        colors.push(shade * 0.82, shade, shade * 0.7, shade * 0.82, shade, shade * 0.7);
+        // Real greens in the vertex colours (dark base to
+        // yellow-green tip); instance colours stay pale, so
+        // the autumn material tint multiplies through to gold
+        // instead of being cancelled by a saturated green
+        // instance colour (v0.7.3: rice never ripened).
+        const cr = 0.16 + t * 0.34;
+        const cg = 0.3 + t * 0.36;
+        const cb = 0.1 + t * 0.16;
+        colors.push(cr, cg, cb, cr, cg, cb);
       }
       for (let s = 0; s < segs; s++) {
         const a = base + s * 2;
@@ -4060,7 +3985,10 @@ export function buildWorld(scene: THREE.Scene): World {
     canvas.height = 256;
     const g = canvas.getContext("2d") as CanvasRenderingContext2D;
     const rand = seededRandom(20261225);
-    g.fillStyle = "#7d9c8e";
+    // Pale grey-green, not teal: saturated blue-green here read
+    // as a dark blue sheet around the rice, especially against
+    // the gold autumn hills.
+    g.fillStyle = "#8ba79a";
     g.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 90; i++) {
       const y = rand() * 256;
@@ -4079,8 +4007,8 @@ export function buildWorld(scene: THREE.Scene): World {
       const y = rand() * 256;
       const r = 12 + rand() * 42;
       const grad = g.createRadialGradient(x, y, 0, x, y, r);
-      grad.addColorStop(0, `rgba(70,96,82,${0.05 + rand() * 0.1})`);
-      grad.addColorStop(1, "rgba(70,96,82,0)");
+      grad.addColorStop(0, `rgba(90,112,100,${0.05 + rand() * 0.1})`);
+      grad.addColorStop(1, "rgba(90,112,100,0)");
       g.fillStyle = grad;
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
@@ -4095,7 +4023,7 @@ export function buildWorld(scene: THREE.Scene): World {
   })();
   const paddyWaterMat = new THREE.MeshStandardMaterial({
     map: paddyWaterTex,
-    color: "#cfe0d8",
+    color: "#dde8de",
     roughness: 0.12,
     metalness: 0.02,
     transparent: true,
@@ -4156,7 +4084,12 @@ export function buildWorld(scene: THREE.Scene): World {
     for (let i = 0; i < lenSegs; i++) {
       for (let j = 0; j < cols - 1; j++) {
         const a = i * cols + j;
-        indices.push(a, a + cols, a + 1, a + 1, a + cols, a + cols + 1);
+        // Winding must face up (+Y): length runs +X and the
+        // profile runs +Z, so (a, a+1, a+cols). The old order
+        // faced down — with front-side culling the ridge was
+        // invisible from above and the dark painted mud showed
+        // through as a near-black frame around the paddy.
+        indices.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
       }
     }
     const geo = new THREE.BufferGeometry();
@@ -4247,8 +4180,8 @@ export function buildWorld(scene: THREE.Scene): World {
       rice.setMatrixAt(i, dummy.matrix);
       clusterColor.setHSL(
         0.232 + Math.random() * 0.032,
-        0.44 + Math.random() * 0.12,
-        0.26 + Math.random() * 0.08,
+        0.16 + Math.random() * 0.1,
+        0.84 + Math.random() * 0.12,
       );
       rice.setColorAt(i, clusterColor);
       dummy.position.set(hill.x, 0.04, hill.z);
@@ -4300,7 +4233,8 @@ export function buildWorld(scene: THREE.Scene): World {
         });
       }
     }
-    const leveeGrass = new THREE.InstancedMesh(riceTuftGeo, riceLeafMat, spots.length);
+    const leveeGrassMat = riceLeafMat.clone();
+    const leveeGrass = new THREE.InstancedMesh(riceTuftGeo, leveeGrassMat, spots.length);
     spots.forEach((spot, i) => {
       dummy.position.set(spot.x, spot.y, spot.z);
       dummy.rotation.set(
@@ -4314,8 +4248,8 @@ export function buildWorld(scene: THREE.Scene): World {
       leveeGrass.setMatrixAt(i, dummy.matrix);
       clusterColor.setHSL(
         0.21 + Math.random() * 0.045,
-        0.36 + Math.random() * 0.16,
-        0.28 + Math.random() * 0.1,
+        0.2 + Math.random() * 0.12,
+        0.72 + Math.random() * 0.14,
       );
       leveeGrass.setColorAt(i, clusterColor);
     });
@@ -5114,7 +5048,7 @@ export function buildWorld(scene: THREE.Scene): World {
       kept.length,
     );
     kept.forEach((s, i) => {
-      const widthScale = (0.42 + Math.random() * 0.16) / 0.64;
+      const widthScale = (0.34 + Math.random() * 0.14) / 0.46;
       dummy.position.set(s.x, terrainHeight(s.x, s.z) - 0.015, s.z);
       dummy.rotation.set(
         (Math.random() - 0.5) * 0.16,
@@ -5123,15 +5057,15 @@ export function buildWorld(scene: THREE.Scene): World {
       );
       dummy.scale.set(
         widthScale,
-        (s.h[0] + Math.random() * (s.h[1] - s.h[0])) / 0.62,
+        (s.h[0] + Math.random() * (s.h[1] - s.h[0])) / 0.16,
         widthScale * (0.72 + Math.random() * 0.55),
       );
       dummy.updateMatrix();
       tufts.setMatrixAt(i, dummy.matrix);
       color.setHSL(
         0.23 + Math.random() * 0.06,
-        0.34 + Math.random() * 0.18,
-        0.72 + Math.random() * 0.2,
+        0.14 + Math.random() * 0.08,
+        0.86 + Math.random() * 0.14,
       );
       tufts.setColorAt(i, color);
     });

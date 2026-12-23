@@ -377,6 +377,186 @@ body {
   }
 }
 
+/* Catch card on a landscape phone: the portrait stack (photo
+   band, then info, then buttons) overflowed the short screen —
+   the photo shrank to a small contain-fit picture between wide
+   blurred margins and the buttons fell off the bottom. Lay it
+   out as a wide card instead: the photo takes the left column
+   at full card height (blurred fill only where the photo's own
+   aspect leaves it), the info stacks compactly on the right,
+   and the actions stack in a right-hand column, always
+   on screen.
+   Portrait keeps the original stack untouched. */
+@media (orientation: landscape) and (max-height: 560px) {
+  .catch-overlay {
+    align-items: center;
+    padding: 0.625rem;
+  }
+  .catch-card {
+    display: grid;
+    /* Photo | info | actions: the buttons stack in their own
+       right-hand column, so the card height is the info
+       column's height and nothing falls off the bottom. */
+    grid-template-columns: minmax(0, 1.1fr) minmax(16rem, 0.95fr) 8.75rem;
+    grid-template-areas:
+      "photo kicker actions"
+      "photo name actions"
+      "photo sci actions"
+      "photo morph actions"
+      "photo stats actions"
+      "photo points actions"
+      "photo song actions"
+      "photo audio actions"
+      "photo credit actions"
+      "photo-credit error actions";
+    column-gap: 0.75rem;
+    row-gap: 0.125rem;
+    align-content: start;
+    width: min(97vw, 56rem);
+    max-width: none;
+    max-height: calc(100dvh - 1.25rem);
+    padding: 0.75rem 1rem;
+  }
+  .catch-card .catch-photo {
+    grid-area: photo;
+    height: auto;
+    min-height: 13.5rem;
+    margin-top: 0;
+  }
+  .catch-card .catch-photo-credit {
+    grid-area: photo-credit;
+    margin-top: 0.25rem;
+    text-align: left;
+  }
+  .catch-card .catch-kicker {
+    grid-area: kicker;
+  }
+  .catch-card .catch-name {
+    grid-area: name;
+    margin-top: 0;
+    font-size: 1.25rem;
+    line-height: 1.5rem;
+  }
+  .catch-card .catch-sci {
+    grid-area: sci;
+  }
+  .catch-card .catch-morph {
+    grid-area: morph;
+    margin-top: 0.1875rem;
+  }
+  .catch-card .catch-morph span {
+    padding-top: 0.125rem;
+    padding-bottom: 0.125rem;
+    font-size: 0.8125rem;
+  }
+  .catch-card .catch-stats {
+    grid-area: stats;
+    margin-top: 0.3125rem;
+    row-gap: 0.0625rem;
+    font-size: 0.75rem;
+    line-height: 1.4;
+  }
+  .catch-card .catch-points {
+    grid-area: points;
+    margin-top: 0.3125rem;
+    padding: 0.3125rem 0.625rem;
+    font-size: 0.75rem;
+    line-height: 1.45;
+  }
+  /* The note rides on the same line instead of its own. */
+  .catch-card .catch-points-note {
+    display: inline;
+    margin-top: 0;
+    margin-left: 0.5rem;
+  }
+  .catch-card .catch-song {
+    grid-area: song;
+    margin-top: 0.3125rem;
+    font-size: 0.78125rem;
+    line-height: 1.4;
+  }
+  .catch-card .catch-audio {
+    grid-area: audio;
+    margin-top: 0.3125rem;
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+    font-size: 0.8125rem;
+  }
+  .catch-card .catch-credit {
+    grid-area: credit;
+    margin-top: 0.25rem;
+  }
+  .catch-card .catch-error {
+    grid-area: error;
+    margin-top: 0.25rem;
+  }
+  .catch-card .catch-actions {
+    grid-area: actions;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.5rem;
+    margin-top: 0;
+    min-height: 0;
+  }
+  .catch-card .catch-actions button {
+    width: 100%;
+    padding: 0.625rem 0.25rem;
+  }
+  /* Swap list in the actions column: compact stacked rows,
+     scrolling inside the column if the cage is full. */
+  .catch-card .catch-swap {
+    justify-content: flex-start;
+    overflow-y: auto;
+  }
+  .catch-card .catch-swap ul {
+    display: block;
+  }
+  .catch-card .catch-swap li {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.375rem;
+    margin-top: 0.5rem;
+    padding: 0.5rem;
+  }
+  .catch-card .catch-swap li img {
+    display: none;
+  }
+}
+
+/* The letterbox strip: squeeze the same landscape card further
+   so the buttons still land on screen at ~320px of height. */
+@media (orientation: landscape) and (max-height: 340px) {
+  .catch-overlay {
+    padding: 0.375rem;
+  }
+  .catch-card {
+    grid-template-columns: minmax(0, 1.1fr) minmax(15rem, 0.95fr) 7.5rem;
+    max-height: calc(100dvh - 0.75rem);
+    padding: 0.5rem 0.75rem;
+  }
+  .catch-card .catch-photo {
+    min-height: 10rem;
+  }
+  .catch-card .catch-name {
+    font-size: 1.125rem;
+    line-height: 1.375rem;
+  }
+  .catch-card .catch-stats,
+  .catch-card .catch-points,
+  .catch-card .catch-song {
+    font-size: 0.75rem;
+  }
+  .catch-card .catch-audio {
+    padding-top: 0.3125rem;
+    padding-bottom: 0.3125rem;
+  }
+  .catch-card .catch-actions button {
+    padding-top: 0.375rem;
+    padding-bottom: 0.375rem;
+  }
+}
+
 /* First-person mouse look without pointer lock: hide the cursor
    over the whole game (buttons included) so it reads as FPS; Esc
    frees the mouse and brings the cursor back. */

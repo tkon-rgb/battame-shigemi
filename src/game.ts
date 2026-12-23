@@ -2267,15 +2267,23 @@ export class Game {
     ];
     const leafAutumn = [
       "#d99a55", "#5d6634", "#d99a55", "#c98a4a",
-      "#d9b055", "#b9a95e", "#e0aa4e",
+      "#d9b055", "#b9a95e", "#ffa63e",
     ];
-    const leafTintAmt = [0.55, 0.4, 0.55, 0.55, 0.55, 0.28, 0.85];
+    const leafTintAmt = [0.55, 0.4, 0.55, 0.55, 0.55, 0.28, 0.95];
     tint.leaves.forEach((mat, i) => {
+      // Rice (last) ripens ahead of the trees: it starts
+      // turning in mid-September and is fully gold by
+      // mid-October, while the general autumn ramp runs to
+      // November.
+      const season =
+        i === tint.leaves.length - 1
+          ? THREE.MathUtils.clamp((autumn - 0.18) / 0.5, 0, 1)
+          : autumn;
       mat.color
         .set(leafBase[i] as string)
         .lerp(
           new THREE.Color(leafAutumn[i] as string),
-          autumn * (leafTintAmt[i] as number),
+          season * (leafTintAmt[i] as number),
         );
     });
     let a = SKY_KEYS[0] as (typeof SKY_KEYS)[number];
@@ -4048,11 +4056,25 @@ export class Game {
     // the strip in the field is around 4.6). Capping the horizontal
     // angle alone still left the player tiny there, so past that
     // aspect the whole overhead rig also moves closer, easing in
-    // with the aspect. Portrait and ordinary landscape (up to
-    // 21:9) keep the original framing untouched.
+    // with the aspect.
     const letterboxRaw = THREE.MathUtils.clamp((aspect - 2.6) / 2, 0, 1);
     const letterbox = letterboxRaw * letterboxRaw * (3 - 2 * letterboxRaw);
-    const distanceScale = THREE.MathUtils.lerp(1, 0.72, letterbox);
+    // Ordinary landscape (a phone on its side, aspect ~1.9-2.2)
+    // also pushes in: at the old rig distance the player was
+    // small, the grass read as dots and the ground as a flat
+    // sheet. The push-in eases in from aspect 1.15 to 1.9 and
+    // tops out at 0.76 (player roughly 1.3x taller). Taking the
+    // min with the letterbox scale keeps the strip's end point
+    // (0.72 at aspect ~4.6) exactly as before, so the two
+    // adjustments compose instead of stacking. Portrait keeps
+    // scale 1, and indoors keeps the old framing at every
+    // aspect (the room already fills the frame there).
+    const landscapeRaw = THREE.MathUtils.clamp((aspect - 1.15) / 0.75, 0, 1);
+    const landscapeT = landscapeRaw * landscapeRaw * (3 - 2 * landscapeRaw);
+    const letterboxScale = THREE.MathUtils.lerp(1, 0.72, letterbox);
+    const distanceScale = this.indoor
+      ? letterboxScale
+      : Math.min(letterboxScale, THREE.MathUtils.lerp(1, 0.76, landscapeT));
     // Push in a little during the catch action so the net fills the frame.
     this.catchZoom +=
       ((this.catchSeq ? 1 : 0) - this.catchZoom) * Math.min(1, dt * 3.2);
