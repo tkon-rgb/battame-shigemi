@@ -737,98 +737,277 @@ export function nightAnchorFor(species: Species): Anchor {
   return randomAnchor(species.zone, species.perch);
 }
 
+/**
+ * The painted ground: one canvas texture over the whole map.
+ * Zones (meadow, crop field, garden, paddy, short grass, bare
+ * gravel, dry strip, paths, banks) keep their old footprints —
+ * habitats and colliders are unchanged — but every boundary is
+ * feathered over ~0.5-1.5m and every surface gets fine, low-
+ * contrast grain instead of hard-edged rects and chunky speckle.
+ * The old 1024x1024 canvas stretched over a 50.8x72.4m map made
+ * each 3px speckle a 15x21cm rectangle; the bare gravel south of
+ * the house read as a beige foot-massage mat. The canvas now
+ * matches the map's aspect (~20px/m both ways) and the gravel is
+ * grey-tan with thousands of pebble-sized grains, so it reads as
+ * the riverbank bare ground （イボバッタ's place) it is. Grain
+ * stays muted everywhere so ground insects still stand out.
+ */
 function groundTexture(): THREE.CanvasTexture {
-  const size = 1024;
+  const sizeX = 1024;
+  const sizeZ = 1458;
   const canvas = document.createElement("canvas");
-  canvas.width = size;
-  canvas.height = size;
+  canvas.width = sizeX;
+  canvas.height = sizeZ;
   const g = canvas.getContext("2d") as CanvasRenderingContext2D;
-  const px = (x: number) => ((x - GROUND.x0) / (GROUND.x1 - GROUND.x0)) * size;
-  const pz = (z: number) => ((z - GROUND.z0) / (GROUND.z1 - GROUND.z0)) * size;
-  const rect = (x0: number, z0: number, x1: number, z1: number, color: string) => {
-    g.fillStyle = color;
-    g.fillRect(px(x0), pz(z0), px(x1) - px(x0), pz(z1) - pz(z0));
-  };
-  // Base meadow
-  rect(GROUND.x0, GROUND.z0, GROUND.x1, GROUND.z1, "#5d7d3c");
-  // Mottling
-  for (let i = 0; i < 2600; i++) {
-    const x = Math.random() * size;
-    const y = Math.random() * size;
-    const r = 4 + Math.random() * 22;
-    g.fillStyle =
-      Math.random() < 0.5 ? "rgba(72,102,44,0.25)" : "rgba(122,152,78,0.22)";
+  const rand = seededRandom(20261223);
+  const px = (x: number) => ((x - GROUND.x0) / (GROUND.x1 - GROUND.x0)) * sizeX;
+  const pz = (z: number) => ((z - GROUND.z0) / (GROUND.z1 - GROUND.z0)) * sizeZ;
+  const sx = sizeX / (GROUND.x1 - GROUND.x0); // px per metre, x
+  const sz = sizeZ / (GROUND.z1 - GROUND.z0); // px per metre, z
+
+  type RGBA = readonly [number, number, number, number];
+  const css = (c: RGBA, alpha = c[3]) =>
+    `rgba(${c[0]},${c[1]},${c[2]},${alpha})`;
+  const smooth = (t: number) => t * t * (3 - 2 * t);
+
+  const roundedRectPath = (
+    x0: number, z0: number, x1: number, z1: number, r: number,
+  ) => {
+    const a = px(x0), b = pz(z0), w = px(x1) - a, h = pz(z1) - b;
+    const rr = Math.max(0, Math.min(r * sx, w / 2, h / 2));
     g.beginPath();
-    g.arc(x, y, r, 0, Math.PI * 2);
+    g.moveTo(a + rr, b);
+    g.lineTo(a + w - rr, b);
+    g.arcTo(a + w, b, a + w, b + rr, rr);
+    g.lineTo(a + w, b + h - rr);
+    g.arcTo(a + w, b + h, a + w - rr, b + h, rr);
+    g.lineTo(a + rr, b + h);
+    g.arcTo(a, b + h, a, b + h - rr, rr);
+    g.lineTo(a, b + rr);
+    g.arcTo(a, b, a + rr, b, rr);
+    g.closePath();
+  };
+
+  /**
+   * A zone rect whose alpha ramps smoothly from 0 half a feather
+   * outside the boundary to full half a feather inside it, drawn
+   * as nested rounded rects. No more ruler-straight colour cuts.
+   */
+  const softRect = (
+    x0: number, z0: number, x1: number, z1: number,
+    color: RGBA, feather = 0.9,
+  ) => {
+    const steps = 14;
+    let prev = 0;
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1); // 0 = outermost layer
+      const d = feather / 2 - t * feather; // expansion beyond the rect
+      const target = color[3] * smooth(t);
+      const delta = (target - prev) / Math.max(0.0001, 1 - prev);
+      prev = target;
+      if (delta <= 0.001) continue;
+      g.fillStyle = css(color, delta);
+      roundedRectPath(
+        x0 - d, z0 - d, x1 + d, z1 + d,
+        Math.max(0.25, feather * 0.9 - d),
+      );
+      g.fill();
+    }
+  };
+
+  /** One soft radial blotch (metre radius), fading to nothing. */
+  const blob = (x: number, z: number, r: number, color: RGBA) => {
+    const grad = g.createRadialGradient(px(x), pz(z), 0, px(x), pz(z), r * sx);
+    grad.addColorStop(0, css(color));
+    grad.addColorStop(1, css(color, 0));
+    g.fillStyle = grad;
+    g.beginPath();
+    g.ellipse(px(x), pz(z), r * sx, r * sz, 0, 0, Math.PI * 2);
     g.fill();
-  }
+  };
+
+  /** Scattered soft blotches inside a rect: large-scale mottling. */
+  const mottle = (
+    x0: number, z0: number, x1: number, z1: number,
+    count: number, rMin: number, rMax: number, colors: readonly RGBA[],
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const x = x0 + rand() * (x1 - x0);
+      const z = z0 + rand() * (z1 - z0);
+      const r = rMin + rand() * (rMax - rMin);
+      blob(x, z, r, colors[Math.floor(rand() * colors.length)]!);
+    }
+  };
+
+  /**
+   * Fine grain: tiny low-contrast ellipses (sizes in metres).
+   * This is the texture a surface is read by at walking distance;
+   * keep alpha low so it never swallows a ground insect.
+   */
+  const speckle = (
+    x0: number, z0: number, x1: number, z1: number,
+    count: number, rMin: number, rMax: number,
+    colors: readonly RGBA[], alphaMin: number, alphaMax: number,
+  ) => {
+    for (let i = 0; i < count; i++) {
+      const x = x0 + rand() * (x1 - x0);
+      const z = z0 + rand() * (z1 - z0);
+      const r = rMin + rand() * (rMax - rMin);
+      const c = colors[Math.floor(rand() * colors.length)]!;
+      g.fillStyle = css(c, alphaMin + rand() * (alphaMax - alphaMin));
+      g.beginPath();
+      g.ellipse(
+        px(x), pz(z), r * sx, r * sz * (0.55 + rand() * 0.5),
+        rand() * Math.PI, 0, Math.PI * 2,
+      );
+      g.fill();
+    }
+  };
+
+  /** Short straw-like strokes (dry grass, leaf litter, soil clods). */
+  const strokes = (
+    x0: number, z0: number, x1: number, z1: number,
+    count: number, lenMin: number, lenMax: number,
+    colors: readonly RGBA[], alpha: number,
+  ) => {
+    g.lineWidth = Math.max(1, 0.035 * sx);
+    g.lineCap = "round";
+    for (let i = 0; i < count; i++) {
+      const x = x0 + rand() * (x1 - x0);
+      const z = z0 + rand() * (z1 - z0);
+      const a = rand() * Math.PI * 2;
+      const len = lenMin + rand() * (lenMax - lenMin);
+      const c = colors[Math.floor(rand() * colors.length)]!;
+      g.strokeStyle = css(c, alpha * (0.6 + rand() * 0.7));
+      g.beginPath();
+      g.moveTo(px(x), pz(z));
+      g.lineTo(px(x + Math.cos(a) * len), pz(z + Math.sin(a) * len));
+      g.stroke();
+    }
+  };
+
+  /** A dirt path as layered strokes: worn centre, feathered edges. */
+  const path = (
+    points: readonly (readonly [number, number])[],
+    width: number, color: RGBA, feather = 0.55,
+  ) => {
+    const steps = 10;
+    let prev = 0;
+    g.lineCap = "round";
+    g.lineJoin = "round";
+    for (let i = 0; i < steps; i++) {
+      const t = i / (steps - 1);
+      const target = color[3] * smooth(t);
+      const delta = (target - prev) / Math.max(0.0001, 1 - prev);
+      prev = target;
+      if (delta <= 0.001) continue;
+      g.strokeStyle = css(color, delta);
+      g.lineWidth = (width + feather - t * feather * 2) * sx;
+      g.beginPath();
+      points.forEach(([x, z], j) => {
+        if (j === 0) g.moveTo(px(x), pz(z));
+        else g.lineTo(px(x), pz(z));
+      });
+      g.stroke();
+    }
+  };
+
+  // Base meadow, with broad tonal drift instead of hard circles.
+  g.fillStyle = "#5d7d3c";
+  g.fillRect(0, 0, sizeX, sizeZ);
+  mottle(GROUND.x0, GROUND.z0, GROUND.x1, GROUND.z1, 420, 1.2, 3.6, [
+    [72, 102, 44, 0.16], [122, 152, 78, 0.14], [88, 118, 52, 0.15],
+  ]);
   // West grass field, lighter and yellower (late-summer susuki tones)
-  rect(-22, -15, -4, 22, "rgba(133,158,80,0.55)");
+  softRect(-22, -15, -4, 22, [133, 158, 80, 0.5], 2.2);
+  mottle(-21, -14, -5, 21, 130, 0.8, 2.4, [
+    [150, 168, 88, 0.16], [112, 140, 66, 0.16],
+  ]);
   // Bamboo grove floor, southwest
-  rect(-21.5, 12.5, -14, 22.5, "rgba(56,84,44,0.8)");
-  // Forest floor, north band
-  rect(GROUND.x0, GROUND.z0, GROUND.x1, -18, "rgba(52,72,40,0.85)");
-  // Thicket ground, running up the mountain slope
-  rect(-22, GROUND.z0, -11, -13, "rgba(62,88,44,0.7)");
-  rect(13, GROUND.z0, 25, -13, "rgba(62,88,44,0.7)");
+  softRect(-21.5, 12.5, -14, 22.5, [56, 84, 44, 0.75], 1.4);
+  strokes(-21, 13, -14.5, 22, 500, 0.15, 0.4, [
+    [120, 104, 62, 1], [74, 96, 52, 1], [96, 84, 50, 1],
+  ], 0.3);
+  // Forest floor, north band, and thicket ground up the slope
+  softRect(GROUND.x0, GROUND.z0, GROUND.x1, -18, [52, 72, 40, 0.8], 2.4);
+  softRect(-22, GROUND.z0, -11, -13, [62, 88, 44, 0.65], 1.8);
+  softRect(13, GROUND.z0, 25, -13, [62, 88, 44, 0.65], 1.8);
   // Mountain forest floor deepens toward the tree line: dark leaf
   // litter under the canopy, so the slope reads as 山林 from above.
   const litter = g.createLinearGradient(0, pz(-18), 0, pz(GROUND.z0));
   litter.addColorStop(0, "rgba(58,66,38,0)");
   litter.addColorStop(1, "rgba(44,52,32,0.9)");
   g.fillStyle = litter;
-  g.fillRect(px(GROUND.x0), pz(GROUND.z0), px(GROUND.x1) - px(GROUND.x0), pz(-18) - pz(GROUND.z0));
-  for (let i = 0; i < 1600; i++) {
-    const x = GROUND.x0 + Math.random() * (GROUND.x1 - GROUND.x0);
-    const z = GROUND.z0 + Math.random() * 20;
-    g.fillStyle =
-      Math.random() < 0.5 ? "rgba(96,78,46,0.4)" : "rgba(70,92,50,0.4)";
-    g.fillRect(px(x), pz(z), 3, 3);
+  g.fillRect(0, pz(GROUND.z0), sizeX, pz(-18) - pz(GROUND.z0));
+  strokes(GROUND.x0, GROUND.z0, GROUND.x1, GROUND.z0 + 20, 1600, 0.1, 0.3, [
+    [96, 78, 46, 1], [70, 92, 50, 1], [80, 66, 42, 1],
+  ], 0.32);
+
+  // Crop field east of the hedge: tilled soil. The ridges
+  // themselves are low 3D mounds (built with the crops below,
+  // rows at x = 12.9 + 1.15k); the texture only shades the
+  // furrows between them — dark in the trough, pale dry soil
+  // on the ridge shoulders — and paints the two cross paths
+  // that split the field into three plots. The old green row
+  // stripes are gone: the crops themselves are the green now.
+  softRect(12, -13, 23.5, 11, [116, 92, 60, 0.88], 0.7);
+  mottle(12.2, -12.8, 23.3, 10.8, 90, 0.7, 1.8, [
+    [128, 102, 68, 0.2], [100, 78, 52, 0.2],
+  ]);
+  for (let x = 12.9; x < 23.4; x += 1.15) {
+    const grad = g.createLinearGradient(px(x - 0.575), 0, px(x + 0.575), 0);
+    grad.addColorStop(0, "rgba(70,52,34,0.55)");
+    grad.addColorStop(0.3, "rgba(122,96,64,0.18)");
+    grad.addColorStop(0.5, "rgba(152,122,84,0.32)");
+    grad.addColorStop(0.7, "rgba(122,96,64,0.18)");
+    grad.addColorStop(1, "rgba(70,52,34,0.55)");
+    g.fillStyle = grad;
+    g.fillRect(px(x - 0.575), pz(-12.9), px(x + 0.575) - px(x - 0.575), pz(10.9) - pz(-12.9));
   }
-  // Crop field east of the hedge: soil rows running north-south
-  rect(12, -13, 23.5, 11, "rgba(116,92,60,0.85)");
-  for (let x = 12.6; x < 23.4; x += 1.15) {
-    rect(x, -13, x + 0.62, 11, "rgba(96,128,58,0.85)");
-  }
-  // Garden soil, southeast
-  rect(11, 13, 25, 27, "rgba(122,96,66,0.75)");
+  speckle(12.1, -12.9, 23.4, 10.9, 2600, 0.03, 0.08, [
+    [88, 68, 44, 1], [140, 114, 78, 1], [104, 84, 56, 1],
+  ], 0.18, 0.4);
+  // Cross paths between the three crop plots (cabbage /
+  // komatsuna / daikon greens), worn pale where feet pass.
+  path([[12.1, -4.5], [23.4, -4.5]], 0.55, [152, 124, 86, 0.75], 0.3);
+  path([[12.1, 3.4], [23.4, 3.4]], 0.55, [152, 124, 86, 0.75], 0.3);
+  // Garden soil, southeast, under the lawn painted next
+  softRect(11, 13, 25, 27, [122, 96, 66, 0.7], 1.1);
+  speckle(11.2, 13.2, 24.8, 26.8, 1400, 0.03, 0.08, [
+    [96, 74, 48, 1], [146, 118, 82, 1],
+  ], 0.16, 0.36);
   // Mown lawn in the front and side garden: a maintained green
   // base under the low lawn tufts, with faint mowing stripes.
   // The flower beds stay soil, and the dirt path painted below
   // crosses the side garden to the west-facing door.
-  rect(11.25, 13.35, 23.65, 18.95, "rgba(92,138,66,0.88)");
-  // Front garden south of the house, either side of the door spur.
-  rect(11.25, 24.15, 23.65, 25.85, "rgba(96,140,68,0.82)");
+  softRect(11.25, 13.35, 23.65, 18.95, [92, 138, 66, 0.88], 0.55);
+  softRect(11.25, 24.15, 23.65, 25.85, [96, 140, 68, 0.82], 0.55);
+  mottle(11.4, 13.5, 23.5, 18.8, 60, 0.5, 1.4, [
+    [104, 150, 74, 0.16], [80, 126, 58, 0.16],
+  ]);
   for (let x = 11.25; x < 23.65; x += 1.55) {
-    rect(x, 13.35, x + 0.78, 18.95, "rgba(255,255,220,0.055)");
-    rect(x, 24.15, x + 0.78, 25.85, "rgba(255,255,220,0.045)");
+    for (const [z0, z1] of [[13.35, 18.95], [24.15, 25.85]] as const) {
+      const grad = g.createLinearGradient(px(x), 0, px(x + 0.78), 0);
+      grad.addColorStop(0, "rgba(255,255,220,0)");
+      grad.addColorStop(0.5, "rgba(255,255,220,0.07)");
+      grad.addColorStop(1, "rgba(255,255,220,0)");
+      g.fillStyle = grad;
+      g.fillRect(px(x), pz(z0), px(x + 0.78) - px(x), pz(z1) - pz(z0));
+    }
   }
-  rect(12.35, 14.05, 17.15, 16.55, "rgba(122,96,66,0.72)");
-  rect(21.35, 14.05, 23.65, 16.55, "rgba(122,96,66,0.72)");
-  // Flower beds flanking the south door spur.
-  rect(16.8, 24.3, 18.45, 25.7, "rgba(122,96,66,0.72)");
-  rect(20.55, 24.3, 22.4, 25.7, "rgba(122,96,66,0.72)");
-  // Dirt path: south bank up the mountain slope into the forest,
-  // branch east along the front-garden fence, then a spur north
-  // through the gate to the south-facing door (v0.6.0).
-  g.fillStyle = "#a98a5f";
-  g.fillRect(px(-1.25), pz(-33), px(1.25) - px(-1.25), pz(34.4) - pz(-33));
-  g.fillRect(px(0), pz(25.9), px(19.5) - px(0), pz(27.3) - pz(25.9));
-  g.fillRect(px(18.7), pz(24), px(20.3) - px(18.7), pz(27.3) - pz(24));
-  // Path speckle
-  for (let i = 0; i < 500; i++) {
-    const along = Math.random();
-    const x = px(-1.5 + Math.random() * 3);
-    const y = pz(-33 + along * 67);
-    g.fillStyle = Math.random() < 0.5 ? "rgba(140,112,76,0.5)" : "rgba(196,168,124,0.5)";
-    g.fillRect(x, y, 3, 3);
+  // Flower beds: soil with a soft rim, mulchy grain
+  for (const [x0, z0, x1, z1] of [
+    [12.35, 14.05, 17.15, 16.55],
+    [21.35, 14.05, 23.65, 16.55],
+    [16.8, 24.3, 18.45, 25.7],
+    [20.55, 24.3, 22.4, 25.7],
+  ] as const) {
+    softRect(x0, z0, x1, z1, [112, 86, 58, 0.85], 0.3);
+    speckle(x0, z0, x1, z1, 320, 0.03, 0.07, [
+      [84, 62, 40, 1], [138, 110, 76, 1],
+    ], 0.2, 0.42);
   }
-  for (let i = 0; i < 160; i++) {
-    const x = px(Math.random() * 19.5);
-    const y = pz(25.9 + Math.random() * 1.4);
-    g.fillStyle = Math.random() < 0.5 ? "rgba(140,112,76,0.5)" : "rgba(196,168,124,0.5)";
-    g.fillRect(x, y, 3, 3);
-  }
+
   // River banks: pale sand/gravel easing into a dark wet edge at the
   // waterline, on the west, south and east. The rivers end at the
   // mountain foot; north is slope and forest floor all the way up.
@@ -857,50 +1036,120 @@ function groundTexture(): THREE.CanvasTexture {
   grad.addColorStop(0.85, "rgba(140,124,88,0.95)");
   grad.addColorStop(1, "rgba(92,88,66,1)");
   bank(GROUND.x0, 33.2, GROUND.x1, GROUND.z1, grad);
-  // Bank speckle (gravel)
-  for (let i = 0; i < 900; i++) {
-    const side = Math.random();
-    let x: number, z: number;
-    if (side < 0.4) { x = GROUND.x0 + Math.random() * 3.4; z = -19 + Math.random() * 55; }
-    else if (side < 0.7) { x = 23.2 + Math.random() * 3.4; z = -19 + Math.random() * 55; }
-    else { x = GROUND.x0 + Math.random() * 50; z = 33.4 + Math.random() * 3.2; }
-    g.fillStyle = Math.random() < 0.5 ? "rgba(150,136,102,0.6)" : "rgba(196,182,140,0.6)";
-    g.fillRect(px(x), pz(z), 3, 3);
-  }
+  // Bank grain: fine sand and small stones, low contrast
+  speckle(GROUND.x0, -19, -19.8, GROUND.z1, 2600, 0.025, 0.07, [
+    [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
+  ], 0.16, 0.38);
+  speckle(22.3, -19, GROUND.x1, GROUND.z1, 2600, 0.025, 0.07, [
+    [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
+  ], 0.16, 0.38);
+  speckle(GROUND.x0, 33.4, GROUND.x1, GROUND.z1, 2600, 0.025, 0.07, [
+    [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
+  ], 0.16, 0.38);
+
   // Silent-grasshopper habitats in the southern extension, painted
   // after the banks so their ground reads clearly: paddy mud
   // southwest, riverbank low grass center, short grass southeast,
   // bare gravel by the bank, dry ground strip north of them.
-  rect(-19.4, 26.6, -6.6, 32.4, "rgba(74,96,74,0.9)"); // paddy mud/water
-  rect(-5.5, 26.6, 10.5, 33.8, "rgba(140,162,84,0.65)"); // riverbank low grass
-  for (let i = 0; i < 260; i++) {
-    // Bare patches in the riverbank grass
-    const x = -5 + Math.random() * 15;
-    const z = 27 + Math.random() * 6.4;
-    g.fillStyle = "rgba(178,160,110,0.55)";
-    g.beginPath();
-    g.arc(px(x), pz(z), 3 + Math.random() * 9, 0, Math.PI * 2);
-    g.fill();
+  // Paddy: wet mud with standing-water sheen and grassy levees
+  // around the two plots, so it reads as 田んぼ from above.
+  softRect(-19.4, 26.6, -6.6, 32.4, [74, 96, 74, 0.92], 0.9);
+  mottle(-19.2, 26.8, -6.8, 32.2, 110, 0.5, 1.5, [
+    [96, 118, 104, 0.3], [62, 84, 66, 0.3], [116, 134, 116, 0.22],
+  ]);
+  speckle(-19.2, 26.8, -6.8, 32.2, 1500, 0.03, 0.08, [
+    [58, 76, 60, 1], [104, 124, 104, 1],
+  ], 0.14, 0.32);
+  const levee: RGBA = [128, 142, 84, 0.85];
+  path([[-19.2, 26.85], [-6.8, 26.85]], 0.42, levee, 0.35);
+  path([[-19.2, 32.15], [-6.8, 32.15]], 0.42, levee, 0.35);
+  path([[-19.15, 26.85], [-19.15, 32.15]], 0.42, levee, 0.35);
+  path([[-13.0, 26.85], [-13.0, 32.15]], 0.42, levee, 0.35);
+  path([[-6.85, 26.85], [-6.85, 32.15]], 0.42, levee, 0.35);
+  // Riverbank low grass with worn sandy patches
+  softRect(-5.5, 26.6, 10.5, 33.8, [140, 162, 84, 0.62], 1.6);
+  mottle(-5, 27, 10, 33.4, 130, 0.5, 1.6, [
+    [156, 174, 92, 0.2], [120, 146, 72, 0.2], [178, 160, 110, 0.18],
+  ]);
+  speckle(-5, 27, 10, 33.4, 1600, 0.03, 0.08, [
+    [110, 134, 64, 1], [168, 186, 104, 1], [178, 160, 110, 1],
+  ], 0.14, 0.32);
+  // Southeast short grass: dry yellow-green, patchy
+  softRect(10.8, 26.2, 23.4, 31.0, [150, 164, 88, 0.68], 1.5);
+  mottle(11.2, 26.6, 23, 30.7, 110, 0.5, 1.5, [
+    [164, 176, 96, 0.2], [132, 150, 76, 0.2], [172, 164, 104, 0.16],
+  ]);
+  speckle(11.2, 26.6, 23, 30.7, 1800, 0.03, 0.08, [
+    [120, 140, 68, 1], [180, 192, 112, 1],
+  ], 0.14, 0.3);
+  // Bare gravel by the south bank （イボバッタ's ground): grey-tan
+  // riverbank shingle, not beige matting. Broad sand/grey drift,
+  // thousands of pebble-sized grains, a sparse scatter of larger
+  // stones, and dry-grass tint creeping in from the short-grass
+  // edge so the boundary is a gradient, not a line. Real pebble
+  // instances are scattered over it in buildWorld.
+  softRect(13.6, 30.8, 23.2, 34.0, [166, 154, 130, 0.95], 1.3);
+  mottle(13.8, 31, 23, 33.9, 90, 0.6, 1.8, [
+    [178, 166, 140, 0.22], [150, 142, 120, 0.22], [162, 150, 124, 0.2],
+  ]);
+  speckle(13.7, 30.9, 23.1, 34.0, 6500, 0.025, 0.065, [
+    [138, 130, 112, 1], [188, 176, 150, 1], [158, 146, 122, 1],
+    [120, 114, 100, 1], [200, 188, 162, 1],
+  ], 0.2, 0.45);
+  speckle(13.8, 31, 23, 33.9, 420, 0.07, 0.13, [
+    [132, 124, 108, 1], [182, 170, 146, 1], [150, 140, 118, 1],
+  ], 0.3, 0.55);
+  mottle(13.8, 30.5, 23, 31.8, 46, 0.4, 1.1, [
+    [150, 162, 92, 0.2], [168, 164, 104, 0.18],
+  ]);
+  strokes(13.9, 30.7, 22.9, 32.4, 260, 0.12, 0.3, [
+    [168, 158, 102, 1], [140, 150, 88, 1],
+  ], 0.3);
+  // Dry ground strip （ヒシバッタ): parched grass and dead thatch
+  softRect(-4.5, 23.8, 11, 26.8, [168, 152, 96, 0.52], 1.4);
+  mottle(-4, 24.1, 10.5, 26.5, 80, 0.5, 1.5, [
+    [180, 164, 104, 0.2], [148, 148, 88, 0.2], [130, 146, 80, 0.18],
+  ]);
+  strokes(-4.2, 24, 10.8, 26.6, 900, 0.12, 0.32, [
+    [190, 172, 110, 1], [156, 152, 92, 1], [128, 142, 80, 1],
+  ], 0.34);
+
+  // Dirt paths, painted last over the habitats: south bank up the
+  // mountain slope into the forest, branch east along the
+  // front-garden fence, then a spur north through the gate to the
+  // south-facing door (v0.6.0). The centreline wanders a touch and
+  // the edges feather into the grass; a paler worn strip runs
+  // down the middle.
+  const mainPath: [number, number][] = [];
+  for (let z = -33; z <= 34.4; z += 4.2) {
+    mainPath.push([Math.sin(z * 0.32) * 0.16, z]);
   }
-  rect(10.8, 26.2, 23.4, 31.0, "rgba(150,164,88,0.7)"); // short grass
-  rect(13.6, 30.8, 23.2, 34.0, "rgba(172,156,116,0.92)"); // bare gravel
-  for (let i = 0; i < 500; i++) {
-    const x = 13.8 + Math.random() * 9.2;
-    const z = 31 + Math.random() * 2.9;
-    g.fillStyle = Math.random() < 0.5 ? "rgba(140,126,96,0.7)" : "rgba(205,190,152,0.7)";
-    g.fillRect(px(x), pz(z), 3, 3);
-  }
-  rect(-4.5, 23.8, 11, 26.8, "rgba(168,152,96,0.55)"); // dry ground strip
-  // Path continues south through the new habitats to the bank,
-  // and the branch + door spur are repainted over the habitat
-  // rects that would otherwise cover them.
-  g.fillStyle = "#a98a5f";
-  g.fillRect(px(-1.25), pz(23.8), px(1.25) - px(-1.25), pz(34.4) - pz(23.8));
-  g.fillRect(px(0), pz(25.9), px(19.5) - px(0), pz(27.3) - pz(25.9));
-  g.fillRect(px(18.7), pz(24), px(20.3) - px(18.7), pz(27.3) - pz(24));
+  const dirt: RGBA = [169, 138, 95, 0.96];
+  path(mainPath, 2.5, dirt, 0.6);
+  path([[0, 26.6], [9.5, 26.55], [19.5, 26.6]], 1.4, dirt, 0.5);
+  path([[19.5, 27.1], [19.5, 24.2]], 1.6, dirt, 0.45);
+  const worn: RGBA = [188, 160, 116, 0.5];
+  path(mainPath, 1.15, worn, 0.7);
+  path([[0, 26.6], [19.5, 26.6]], 0.65, worn, 0.55);
+  path([[19.5, 27.1], [19.5, 24.2]], 0.75, worn, 0.5);
+  speckle(-1.3, -33, 1.3, 34.4, 2400, 0.025, 0.07, [
+    [140, 112, 76, 1], [196, 168, 124, 1], [156, 128, 88, 1],
+  ], 0.16, 0.36);
+  speckle(0, 25.95, 19.5, 27.25, 700, 0.025, 0.07, [
+    [140, 112, 76, 1], [196, 168, 124, 1],
+  ], 0.16, 0.36);
+  speckle(18.75, 24.2, 20.25, 27.1, 260, 0.025, 0.07, [
+    [140, 112, 76, 1], [196, 168, 124, 1],
+  ], 0.16, 0.36);
+  // A whisper of large-scale variation over everything, so no
+  // zone sits at one flat value.
+  mottle(GROUND.x0, GROUND.z0, GROUND.x1, GROUND.z1, 160, 2.2, 5.5, [
+    [255, 250, 220, 0.045], [40, 56, 30, 0.05],
+  ]);
+
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
+  tex.anisotropy = 8;
   return tex;
 }
 
@@ -941,7 +1190,7 @@ function waterTexture(): THREE.CanvasTexture {
  * field / hedge bases / forest edge grow tall, the southeast
  * short grass stays low, and the mountain forest floor gets only
  * sparse undergrowth. Heights and widths below are real metres;
- * counts sum to 5,735 tufts across two InstancedMeshes (lawn
+ * counts sum to 5,985 tufts across two InstancedMeshes (lawn
  * and tall weed). The tufts are narrower and far denser than
  * the first spread (2,800 wide tufts): from overhead each wide
  * tuft stood alone and its crossed cards read as a starfish,
@@ -1147,6 +1396,29 @@ const GRASS_ZONES: GrassZone[] = [
     tilt: 0.06,
   },
   {
+    // Dry fringe where the short grass gives way to bare gravel:
+    // sparse parched tufts rooting into the shingle's north edge,
+    // so the boundary is a gradient of plants, not a line.
+    name: "bare gravel fringe",
+    kind: "lawn",
+    count: 120,
+    x0: 13.9, x1: 23.0, z0: 30.15, z1: 31.9,
+    height: [0.12, 0.26], width: [0.4, 0.56],
+    hue: [0.15, 0.22], saturation: [0.3, 0.46], lightness: [0.68, 0.9],
+    tilt: 0.08,
+  },
+  {
+    // Dry fringe on the north edge of the dry-ground strip,
+    // thinning out of the central meadow into the thatch.
+    name: "dry strip fringe",
+    kind: "weed",
+    count: 130,
+    x0: -4.0, x1: 10.5, z0: 23.2, z1: 25.2,
+    height: [0.24, 0.46], width: [0.42, 0.6],
+    hue: [0.16, 0.23], saturation: [0.32, 0.48], lightness: [0.68, 0.9],
+    tilt: 0.09,
+  },
+  {
     // Short grass on the crop field's west margin, beside the hedge.
     name: "crop west margin",
     kind: "lawn",
@@ -1183,8 +1455,8 @@ function grassExcluded(x: number, z: number): boolean {
     inRect(x, z, 11.75, 23.75, -13.25, 11.25) || // crop field
     inRect(x, z, -19.75, -6.25, 26.25, 32.75) || // paddy
     inRect(x, z, -5.75, 10.75, 26.25, 34.5) || // south riverbank
-    inRect(x, z, 13.35, 24.5, 30.65, 34.5) || // bare gravel
-    inRect(x, z, -4.75, 11.05, 23.55, 27.05) || // dry ground strip
+    inRect(x, z, 13.35, 24.5, 31.95, 34.5) || // bare gravel (fringe tufts root north of this)
+    inRect(x, z, -4.75, 11.05, 25.3, 27.05) || // dry ground strip (fringe tufts root north of this)
     inRect(x, z, 15.95, 23.05, 18.65, 24.35) || // house (south-facing: 6.4 wide, 5 deep)
     inRect(x, z, 7.85, 10.15, -12.6, 12.6) || // hedge interior
     x < -19.35 || x > 23.35 || z > 33.35 // river banks
@@ -1577,8 +1849,9 @@ export interface World {
   tint: {
     ground: THREE.MeshStandardMaterial;
     grass: THREE.MeshStandardMaterial;
-    /** Leaf-cluster, trimmed-hedge, broadleaf and kudzu-leaf
-     *  materials, in that order (game.ts tints them by index). */
+    /** Leaf-cluster, trimmed-hedge, broadleaf, kudzu-leaf and
+     *  crop-leaf materials, in that order (game.ts tints them
+     *  by index). */
     leaves: THREE.MeshStandardMaterial[];
   };
   /** Advance the grass wind sway (elapsed seconds). */
@@ -2507,37 +2780,6 @@ export function buildWorld(scene: THREE.Scene): World {
   }
   if (bambooLeaves.instanceColor) bambooLeaves.instanceColor.needsUpdate = true;
 
-  // Crop rows in the east field (hatake country): low green mounds
-  const cropMat = new THREE.MeshStandardMaterial({ color: "#5d8a3e", roughness: 1, flatShading: true });
-  const cropGeo = new THREE.IcosahedronGeometry(0.34, 0);
-  const crops = new THREE.InstancedMesh(cropGeo, cropMat, 260);
-  let cropIdx = 0;
-  for (let x = 12.9; x < 23.4 && cropIdx < 260; x += 1.15) {
-    for (let z = -12.4; z < 10.6 && cropIdx < 260; z += 1.05) {
-      const cx = x + (Math.random() - 0.5) * 0.2;
-      const cz = z + (Math.random() - 0.5) * 0.3;
-      dummy.position.set(cx, 0.16, cz);
-      dummy.rotation.set(0, Math.random() * Math.PI, 0);
-      const s = 0.8 + Math.random() * 0.55;
-      dummy.scale.set(s, s * 0.62, s);
-      dummy.updateMatrix();
-      crops.setMatrixAt(cropIdx++, dummy.matrix);
-      // ハタケノウマオイ sings from on top of a crop mound.
-      perchSurfaces.push({
-        kind: "crop",
-        cx,
-        cy: 0.16,
-        cz,
-        rx: 0.34 * s,
-        ry: 0.34 * s * 0.62,
-        rz: 0.34 * s,
-      });
-    }
-  }
-  crops.count = cropIdx;
-  crops.instanceMatrix.needsUpdate = true;
-  group.add(crops);
-
   // Thicket and garden bushes. Every bush's leaf clusters and
   // twigs are collected in world space and instanced once
   // (after the kudzu mounds below, which share the lists), so
@@ -2685,136 +2927,27 @@ export function buildWorld(scene: THREE.Scene): World {
   rice.instanceMatrix.needsUpdate = true;
   group.add(rice);
 
-  // Kudzu mounds along the forest edge: big-leafed vine heaps
-  // （ツチイナゴ country), distinct from the thicket bushes.
-  // The mounds use the same leaf clusters as the bushes
-  // (flattened, a touch lighter and yellower) with a few big
-  // leaves on top so they read as vine, not bush. Clusters
-  // join the shared bush lists; the big leaves are instanced
-  // separately with per-instance colour.
-  const kudzuLeafMat = new THREE.MeshStandardMaterial({
-    color: "#ffffff",
-    roughness: 1,
-    flatShading: true,
-  });
-  const kudzuLeaves: {
-    x: number; y: number; z: number;
-    rx: number; ry: number; rz: number;
-    scale: number; color: THREE.Color;
-  }[] = [];
-  const kudzuLeafColors = ["#5d8a42", "#6d9a4c", "#527a3a"];
-  const addKudzu = (x: number, z: number, scale: number) => {
-    const baseY = terrainHeight(x, z);
-    const hue = 0.262 + Math.random() * 0.03;
-    for (let i = 0; i < 7; i++) {
-      const r = (0.85 - i * 0.06) * scale;
-      const lx = i === 0 ? 0 : (Math.random() - 0.5) * 1.7 * scale;
-      const ly = i === 0 ? 0.55 * scale : (0.4 + Math.random() * 0.55) * scale;
-      const lz = i === 0 ? 0 : (Math.random() - 0.5) * 1.1 * scale;
-      addLeafClusters(
-        bushClusters, x + lx, baseY + ly, z + lz, r, hue, 4, 0.03, 0.72,
-      );
-      perchSurfaces.push({
-        kind: "kudzu",
-        cx: x + lx,
-        cy: baseY + ly,
-        cz: z + lz,
-        rx: r,
-        ry: r * 0.72,
-        rz: r,
-      });
-    }
-    // A few big kudzu leaves on top so it reads as vine, not bush.
-    for (let i = 0; i < 6; i++) {
-      kudzuLeaves.push({
-        x: x + (Math.random() - 0.5) * 1.9 * scale,
-        y: baseY + (0.95 + Math.random() * 0.35) * scale,
-        z: z + (Math.random() - 0.5) * 1.2 * scale,
-        rx: (Math.random() - 0.5) * 0.7,
-        ry: Math.random() * Math.PI,
-        rz: (Math.random() - 0.5) * 0.7,
-        scale,
-        color: new THREE.Color(
-          kudzuLeafColors[i % kudzuLeafColors.length] as string,
-        ),
-      });
-    }
-    colliders.push({ x, z, r: 1.05 * scale });
-    undergrowthPlants.push({
-      x, z, r0: 0.95 * scale, r1: 1.35 * scale, n: 8, h: [0.2, 0.42],
-    });
-  };
-  addKudzu(-16, -18.6, 1.15);
-  addKudzu(-6, -18.2, 1.0);
-  addKudzu(4, -18.6, 1.1);
-  addKudzu(14, -18.2, 1.0);
-  addKudzu(20.5, -15.5, 0.9);
-  // All bushes and kudzu mounds, instanced once.
-  group.add(buildClusterMesh(bushClusters));
-  group.add(buildBranchMesh(bushTwigs, trunkMat));
-  {
-    const leafGeo = new THREE.SphereGeometry(0.34, 8, 5);
-    const leaves = new THREE.InstancedMesh(leafGeo, kudzuLeafMat, kudzuLeaves.length);
-    const d = new THREE.Object3D();
-    kudzuLeaves.forEach((leaf, i) => {
-      d.position.set(leaf.x, leaf.y, leaf.z);
-      d.rotation.set(leaf.rx, leaf.ry, leaf.rz);
-      d.scale.set(1.2 * leaf.scale, 0.16 * leaf.scale, leaf.scale);
-      d.updateMatrix();
-      leaves.setMatrixAt(i, d.matrix);
-      leaves.setColorAt(i, leaf.color);
-    });
-    leaves.instanceMatrix.needsUpdate = true;
-    if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
-    leaves.castShadow = true;
-    group.add(leaves);
-  }
-
-  // Broadleaf plants （オンブバッタ country): low leafy plants in
-  // the garden, along the hedge and forest edge, and by the
-  // southern habitats so night-resting grasshoppers have
-  // somewhere to climb. Kudzu / itadori-like: a handful of big
-  // leaves on stems, drooping and overlapping at uneven heights
-  // and angles, so the plant reads as broad leaves (with a
-  // surface on top for the grasshopper to sit on) rather than
-  // another bush blob — and not as a succulent, which the old
-  // flat bright radial leaves did. One instanced leaf geometry
-  // for all 14 plants; the perch surface and collider are
-  // unchanged.
-  const broadleafLeafMat = new THREE.MeshStandardMaterial({
-    color: "#ffffff",
-    roughness: 1,
-    flatShading: true,
-    side: THREE.DoubleSide,
-    vertexColors: true,
-  });
-  const broadleafStemMat = new THREE.MeshStandardMaterial({
-    color: "#55663a",
-    roughness: 1,
-    flatShading: true,
-  });
-  // One big leaf: origin at the petiole, extending +Z with
+  // One big leaf (shared by the broadleaf plants and, scaled
+  // down, the kudzu mounds): origin at the petiole, extending +Z with
   // length 1. Heart-shaped base, widest a little before the
   // middle, pointed tip; the blade arches up then droops, the
   // edges fold down from a raised midrib, and vertex colours
   // lighten the midrib vein against darker edges.
-  const broadleafLeafGeo = (() => {
-    const lenSegs = 9;
-    const widSegs = 6;
+  const makeLeafGeo = (lenSegs: number, widSegs: number, width: number) => {
     const positions: number[] = [];
     const colors: number[] = [];
     const indices: number[] = [];
     for (let i = 0; i <= lenSegs; i++) {
       const t = i / lenSegs;
       const halfW =
-        0.3 * Math.pow(Math.sin(Math.PI * (0.1 + 0.9 * t)), 0.75);
+        width * Math.pow(Math.sin(Math.PI * (0.1 + 0.9 * t)), 0.75);
       const arch = 0.16 * Math.sin(t * Math.PI * 0.8) - 0.22 * t * t;
       for (let j = 0; j <= widSegs; j++) {
         const u = (j / widSegs) * 2 - 1;
         const x = u * halfW;
         const y =
           arch -
-          0.09 * Math.pow(Math.abs(u), 1.6) * (halfW / 0.3) +
+          0.09 * Math.pow(Math.abs(u), 1.6) * (halfW / width) +
           0.015 * (1 - Math.abs(u));
         positions.push(x, y, t);
         const vein = Math.max(0, 1 - Math.abs(u) / 0.16);
@@ -2841,7 +2974,228 @@ export function buildWorld(scene: THREE.Scene): World {
     geo.setIndex(indices);
     geo.computeVertexNormals();
     return geo;
-  })();
+  };
+  const bigLeafGeo = makeLeafGeo(9, 6, 0.3);
+  // Crop leaves: same blade, wider and rounder, far fewer
+  // segments — a field of rosettes instances ~2000 of these.
+  const cropLeafGeo = makeLeafGeo(5, 4, 0.37);
+
+  // Kudzu mounds along the forest edge: vine heaps （ツチイナゴ
+  // country), distinct from the thicket bushes. The mound body
+  // uses the same leaf clusters as the bushes (flattened, barely
+  // lighter — the v0.6.9 mounds read pale mint next to them),
+  // and the whole surface is covered with many small kudzu
+  // leaves (the broadleaf leaf geometry scaled down) overlapping
+  // at uneven angles and heights, with a few vine stems snaking
+  // over the top, so it reads as a vine heap rather than a bush
+  // with a few flat lily-pad leaves stuck on. Clusters join the
+  // shared bush lists; leaves and vines are instanced separately
+  // with per-instance colour. Perch surfaces and the collider
+  // are unchanged.
+  const kudzuLeafMat = new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    roughness: 1,
+    flatShading: true,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+  const kudzuStemMat = new THREE.MeshStandardMaterial({
+    color: "#6b7a44",
+    roughness: 1,
+    flatShading: true,
+  });
+  interface KudzuLeaf {
+    x: number; y: number; z: number;
+    yaw: number; pitch: number; roll: number;
+    len: number;
+    color: THREE.Color;
+  }
+  const kudzuLeaves: KudzuLeaf[] = [];
+  const kudzuVines: BranchSeg[] = [];
+  const addKudzu = (x: number, z: number, scale: number) => {
+    const baseY = terrainHeight(x, z);
+    const hue = 0.254 + Math.random() * 0.03;
+    const blobs: { x: number; y: number; z: number; r: number }[] = [];
+    for (let i = 0; i < 7; i++) {
+      const r = (0.85 - i * 0.06) * scale;
+      const lx = i === 0 ? 0 : (Math.random() - 0.5) * 1.7 * scale;
+      const ly = i === 0 ? 0.55 * scale : (0.4 + Math.random() * 0.55) * scale;
+      const lz = i === 0 ? 0 : (Math.random() - 0.5) * 1.1 * scale;
+      addLeafClusters(
+        bushClusters, x + lx, baseY + ly, z + lz, r, hue, 5, 0.005, 0.72,
+      );
+      perchSurfaces.push({
+        kind: "kudzu",
+        cx: x + lx,
+        cy: baseY + ly,
+        cz: z + lz,
+        rx: r,
+        ry: r * 0.72,
+        rz: r,
+      });
+      blobs.push({ x: x + lx, y: baseY + ly, z: z + lz, r });
+    }
+    // Small leaves over the whole surface. Half are scattered
+    // over the mound's dome (so the top is evenly covered from
+    // overhead), half over the individual blob surfaces (so the
+    // sides are covered too). Each leaf points roughly outward
+    // and droops more the lower it sits, with enough scatter in
+    // yaw, pitch, roll and height that none of them look pasted
+    // flat. Colour stays in the bushes' range, a touch lighter
+    // toward the top.
+    const pushKudzuLeaf = (
+      px: number, py: number, pz: number, azimuth: number, topness: number,
+    ) => {
+      clusterColor.setHSL(
+        hue + (Math.random() - 0.5) * 0.03,
+        0.38 + Math.random() * 0.12,
+        0.145 + topness * 0.065 + Math.random() * 0.035,
+      );
+      kudzuLeaves.push({
+        x: px,
+        y: Math.max(baseY + 0.06 * scale, py),
+        z: pz,
+        yaw: Math.PI / 2 - azimuth + (Math.random() - 0.5) * 0.9,
+        pitch: -0.15 + (1 - topness) * 0.75 + (Math.random() - 0.5) * 0.45,
+        roll: (Math.random() - 0.5) * 1.1,
+        len: (0.28 + Math.random() * 0.16) * scale,
+        color: clusterColor.clone(),
+      });
+    };
+    for (let i = 0; i < 34; i++) {
+      const azimuth = Math.random() * Math.PI * 2;
+      const f = Math.sqrt(Math.random()) * 0.95;
+      const dome = Math.sqrt(Math.max(0, 1 - f * f));
+      pushKudzuLeaf(
+        x + Math.cos(azimuth) * f * 1.5 * scale,
+        baseY + (0.22 + 0.96 * dome + (Math.random() - 0.5) * 0.12) * scale,
+        z + Math.sin(azimuth) * f * 1.0 * scale,
+        azimuth,
+        dome,
+      );
+    }
+    for (let i = 0; i < 42; i++) {
+      const blob = blobs[
+        Math.floor(Math.pow(Math.random(), 0.8) * blobs.length)
+      ] as (typeof blobs)[number];
+      const azimuth = Math.random() * Math.PI * 2;
+      const elev = -0.12 + Math.pow(Math.random(), 0.65) * 1.45;
+      const ce = Math.cos(elev);
+      const se = Math.sin(elev);
+      const surf = 0.8 + Math.random() * 0.14;
+      pushKudzuLeaf(
+        blob.x + Math.cos(azimuth) * ce * blob.r * surf,
+        blob.y + se * blob.r * 0.72 * surf,
+        blob.z + Math.sin(azimuth) * ce * blob.r * surf,
+        azimuth,
+        Math.min(1, Math.max(0, se)),
+      );
+    }
+    // A few young shoots standing up near the top, smaller and
+    // lighter, like kudzu tips still unfurling.
+    for (let i = 0; i < 6; i++) {
+      const azimuth = Math.random() * Math.PI * 2;
+      const f = Math.random() * 0.45;
+      clusterColor.setHSL(
+        hue + 0.01,
+        0.4 + Math.random() * 0.1,
+        0.24 + Math.random() * 0.04,
+      );
+      kudzuLeaves.push({
+        x: x + Math.cos(azimuth) * f * 1.5 * scale,
+        y: baseY + (1.02 + Math.random() * 0.18) * scale,
+        z: z + Math.sin(azimuth) * f * 1.0 * scale,
+        yaw: Math.PI / 2 - azimuth + (Math.random() - 0.5) * 0.8,
+        pitch: -0.7 + Math.random() * 0.35,
+        roll: (Math.random() - 0.5) * 0.7,
+        len: (0.2 + Math.random() * 0.09) * scale,
+        color: clusterColor.clone(),
+      });
+    }
+    // Vine stems snaking from near the top down over the dome,
+    // drifting sideways as they go, half-buried in the leaf
+    // layer so the heap reads as something that crawled up.
+    for (let i = 0; i < 7; i++) {
+      let azimuth = Math.random() * Math.PI * 2;
+      let f = 0.12 + Math.random() * 0.15;
+      const vinePoint = (): THREE.Vector3 => {
+        const dome = Math.sqrt(Math.max(0, 1 - f * f));
+        return new THREE.Vector3(
+          x + Math.cos(azimuth) * f * 1.5 * scale,
+          baseY + (0.2 + 0.96 * dome) * scale,
+          z + Math.sin(azimuth) * f * 1.0 * scale,
+        );
+      };
+      let prev = vinePoint();
+      for (let s = 0; s < 3; s++) {
+        f += 0.2 + Math.random() * 0.08;
+        azimuth += (Math.random() - 0.5) * 0.55;
+        const next = vinePoint();
+        kudzuVines.push({ from: prev, to: next, radius: 0.016 * scale });
+        prev = next;
+      }
+    }
+    colliders.push({ x, z, r: 1.05 * scale });
+    undergrowthPlants.push({
+      x, z, r0: 0.95 * scale, r1: 1.35 * scale, n: 8, h: [0.2, 0.42],
+    });
+  };
+  addKudzu(-16, -18.6, 1.15);
+  addKudzu(-6, -18.2, 1.0);
+  addKudzu(4, -18.6, 1.1);
+  addKudzu(14, -18.2, 1.0);
+  addKudzu(20.5, -15.5, 0.9);
+  // All bushes and kudzu mounds, instanced once.
+  group.add(buildClusterMesh(bushClusters));
+  group.add(buildBranchMesh(bushTwigs, trunkMat));
+  {
+    const leaves = new THREE.InstancedMesh(
+      bigLeafGeo,
+      kudzuLeafMat,
+      kudzuLeaves.length,
+    );
+    const d = new THREE.Object3D();
+    d.rotation.order = "YXZ";
+    kudzuLeaves.forEach((leaf, i) => {
+      d.position.set(leaf.x, leaf.y, leaf.z);
+      d.rotation.set(leaf.pitch, leaf.yaw, leaf.roll);
+      d.scale.setScalar(leaf.len);
+      d.updateMatrix();
+      leaves.setMatrixAt(i, d.matrix);
+      leaves.setColorAt(i, leaf.color);
+    });
+    leaves.instanceMatrix.needsUpdate = true;
+    if (leaves.instanceColor) leaves.instanceColor.needsUpdate = true;
+    leaves.castShadow = true;
+    leaves.receiveShadow = true;
+    group.add(leaves);
+  }
+  group.add(buildBranchMesh(kudzuVines, kudzuStemMat));
+
+  // Broadleaf plants （オンブバッタ country): low leafy plants in
+  // the garden, along the hedge and forest edge, and by the
+  // southern habitats so night-resting grasshoppers have
+  // somewhere to climb. Kudzu / itadori-like: a handful of big
+  // leaves on stems, drooping and overlapping at uneven heights
+  // and angles, so the plant reads as broad leaves (with a
+  // surface on top for the grasshopper to sit on) rather than
+  // another bush blob — and not as a succulent, which the old
+  // flat bright radial leaves did. One instanced leaf geometry
+  // for all 14 plants; the perch surface and collider are
+  // unchanged.
+  const broadleafLeafMat = new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    roughness: 1,
+    flatShading: true,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+  const broadleafStemMat = new THREE.MeshStandardMaterial({
+    color: "#55663a",
+    roughness: 1,
+    flatShading: true,
+  });
+  const broadleafLeafGeo = bigLeafGeo;
   interface BroadleafLeaf {
     x: number; y: number; z: number;
     yaw: number; pitch: number; roll: number;
@@ -2967,6 +3321,216 @@ export function buildWorld(scene: THREE.Scene): World {
     group.add(mesh);
   }
   group.add(buildBranchMesh(broadleafStems, broadleafStemMat));
+
+  // The crop field east of the hedge （ハタケノウマオイ country).
+  // It used to be green icosahedron mounds in a grid — a mystery
+  // field. Now the soil ridges （畝） are real low mounds running
+  // north-south, split by the two cross paths painted in the
+  // ground texture into three plots, and each plot grows a
+  // different leafy vegetable as a rosette of individual leaves:
+  // cabbage (flat outer leaves, pale heart) in the north,
+  // komatsuna (upright leaves on pale petioles) in the middle,
+  // daikon greens (long drooping blue-green leaves) in the
+  // south. Plant positions, sizes and the recorded perch
+  // surfaces are exactly the old mounds'; only the look changed.
+  // Ridges, leaves and petioles are three instanced meshes.
+  const cropLeafMat = new THREE.MeshStandardMaterial({
+    color: "#ffffff",
+    roughness: 1,
+    flatShading: true,
+    side: THREE.DoubleSide,
+    vertexColors: true,
+  });
+  const cropStemMat = new THREE.MeshStandardMaterial({
+    color: "#a8bf7e",
+    roughness: 1,
+    flatShading: true,
+  });
+  const ridgeMat = new THREE.MeshStandardMaterial({
+    color: "#7d6248",
+    roughness: 1,
+    flatShading: true,
+    vertexColors: true,
+  });
+  {
+    // One ridge segment, 8m long: a rounded-top soil mound
+    // (0.78 wide, 0.14 high) tapering at both ends where it
+    // meets a cross path, with clod-sized height and colour
+    // jitter along its length so it is not an extruded bar.
+    const cross: readonly (readonly [number, number, number])[] = [
+      // x, height, shade multiplier (dark furrow edge, pale top)
+      [-0.39, 0.0, 0.52], [-0.34, 0.07, 0.72], [-0.22, 0.12, 0.92],
+      [0, 0.14, 1.05],
+      [0.22, 0.12, 0.92], [0.34, 0.07, 0.72], [0.39, 0.0, 0.52],
+    ];
+    const hash = (a: number, b: number) =>
+      Math.abs(Math.sin(a * 127.1 + b * 311.7) * 43758.5453) % 1;
+    const positions: number[] = [];
+    const colors: number[] = [];
+    const indices: number[] = [];
+    const zSegs = 16;
+    for (let i = 0; i <= zSegs; i++) {
+      const z = -4 + (i / zSegs) * 8;
+      const endDist = Math.min(z + 4, 4 - z);
+      const taper = Math.min(1, endDist / 0.45);
+      const hF = 0.18 + 0.82 * taper * taper * (3 - 2 * taper);
+      cross.forEach(([cx, cy, shade], j) => {
+        const jitter = 1 + (hash(i, j) - 0.5) * 0.14;
+        positions.push(
+          cx * (0.75 + 0.25 * hF) + (hash(j, i + 40) - 0.5) * 0.02,
+          cy * hF * jitter,
+          z,
+        );
+        const m = shade * (0.86 + hash(i + 80, j) * 0.26);
+        colors.push(m, m * (0.94 + hash(i, j + 9) * 0.08), m * 0.88);
+      });
+    }
+    for (let i = 0; i < zSegs; i++) {
+      for (let j = 0; j < cross.length - 1; j++) {
+        const a = i * cross.length + j;
+        const b = a + cross.length;
+        indices.push(a, b, a + 1, a + 1, b, b + 1);
+      }
+    }
+    const ridgeGeo = new THREE.BufferGeometry();
+    ridgeGeo.setAttribute(
+      "position", new THREE.Float32BufferAttribute(positions, 3),
+    );
+    ridgeGeo.setAttribute(
+      "color", new THREE.Float32BufferAttribute(colors, 3),
+    );
+    ridgeGeo.setIndex(indices);
+    ridgeGeo.computeVertexNormals();
+    // Ten rows, three plots each (gaps at the cross paths).
+    const plots: readonly (readonly [number, number])[] = [
+      [-8.75, 8], [-0.55, 7.4], [7.25, 7.2],
+    ];
+    const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 30);
+    const d = new THREE.Object3D();
+    let ridgeIdx = 0;
+    for (let row = 0; row < 10; row++) {
+      for (const [cz, len] of plots) {
+        d.position.set(12.9 + row * 1.15, 0, cz);
+        d.rotation.set(0, Math.random() < 0.5 ? 0 : Math.PI, 0);
+        d.scale.set(0.96 + Math.random() * 0.08, 0.92 + Math.random() * 0.16, len / 8);
+        d.updateMatrix();
+        ridges.setMatrixAt(ridgeIdx, d.matrix);
+        clusterColor.setHSL(0.08, 0.18, 0.9 + Math.random() * 0.12);
+        ridges.setColorAt(ridgeIdx, clusterColor);
+        ridgeIdx++;
+      }
+    }
+    ridges.instanceMatrix.needsUpdate = true;
+    if (ridges.instanceColor) ridges.instanceColor.needsUpdate = true;
+    ridges.castShadow = true;
+    ridges.receiveShadow = true;
+    group.add(ridges);
+  }
+  interface CropLeaf {
+    x: number; y: number; z: number;
+    yaw: number; pitch: number; roll: number;
+    len: number; wid: number;
+    color: THREE.Color;
+  }
+  const cropLeaves: CropLeaf[] = [];
+  const cropStems: BranchSeg[] = [];
+  for (let x = 12.9; x < 23.4; x += 1.15) {
+    const rowHue = (Math.random() - 0.5) * 0.02;
+    for (let z = -12.4; z < 10.6; z += 1.05) {
+      const cx = x + (Math.random() - 0.5) * 0.2;
+      const cz = z + (Math.random() - 0.5) * 0.3;
+      const s = 0.8 + Math.random() * 0.55;
+      // ハタケノウマオイ sings from on top of a crop plant;
+      // the recorded surface is the old mound's, unchanged.
+      perchSurfaces.push({
+        kind: "crop",
+        cx,
+        cy: 0.16,
+        cz,
+        rx: 0.34 * s,
+        ry: 0.34 * s * 0.62,
+        rz: 0.34 * s,
+      });
+      const ps = 0.85 + (s - 0.8) * 0.6; // rosette scale
+      const plantHue = rowHue + (Math.random() - 0.5) * 0.015;
+      let angle = Math.random() * Math.PI * 2;
+      const leaf = (
+        count: number,
+        baseY: number,
+        baseDist: number,
+        lenMin: number, lenMax: number,
+        pitchMin: number, pitchMax: number,
+        wid: number,
+        hue: number, sat: number, lightMin: number, lightMax: number,
+        stems = false,
+      ) => {
+        for (let i = 0; i < count; i++) {
+          angle += (Math.PI * 2 / count) * (0.55 + Math.random() * 0.9);
+          const bx = cx + Math.cos(angle) * baseDist * ps;
+          const bz = cz + Math.sin(angle) * baseDist * ps;
+          clusterColor.setHSL(
+            hue + plantHue + (Math.random() - 0.5) * 0.015,
+            sat + (Math.random() - 0.5) * 0.08,
+            lightMin + Math.random() * (lightMax - lightMin),
+          );
+          cropLeaves.push({
+            x: bx, y: baseY, z: bz,
+            yaw: Math.PI / 2 - angle,
+            pitch: pitchMin + Math.random() * (pitchMax - pitchMin),
+            roll: (Math.random() - 0.5) * 0.55,
+            len: (lenMin + Math.random() * (lenMax - lenMin)) * ps,
+            wid: wid * (0.85 + Math.random() * 0.3),
+            color: clusterColor.clone(),
+          });
+          if (stems) {
+            cropStems.push({
+              from: new THREE.Vector3(cx, 0.11, cz),
+              to: new THREE.Vector3(bx, baseY, bz),
+              radius: 0.013 * ps,
+            });
+          }
+        }
+      };
+      if (cz < -4.5) {
+        // Cabbage: blue-green outer leaves lying flat, paler
+        // leaves cupping up, a pale heart in the middle.
+        leaf(7, 0.1, 0.04, 0.44, 0.54, 0.18, 0.42, 1.3, 0.305, 0.38, 0.16, 0.22);
+        leaf(5, 0.15, 0.03, 0.3, 0.38, -0.45, -0.12, 1.15, 0.31, 0.34, 0.24, 0.3);
+        leaf(3, 0.18, 0.01, 0.17, 0.22, -0.85, -0.55, 0.95, 0.3, 0.28, 0.34, 0.4);
+      } else if (cz < 3.4) {
+        // Komatsuna: narrower leaves standing up on pale
+        // petioles, brighter and yellower than the cabbage.
+        leaf(8, 0.16, 0.06, 0.34, 0.44, -0.72, -0.34, 0.55, 0.265, 0.48, 0.21, 0.29, true);
+        leaf(2, 0.18, 0.02, 0.2, 0.27, -0.95, -0.65, 0.5, 0.27, 0.46, 0.3, 0.36, true);
+      } else {
+        // Daikon greens: long blue-green leaves drooping out
+        // over the ridge, younger ones up in the middle.
+        leaf(8, 0.11, 0.04, 0.48, 0.58, 0.05, 0.34, 0.95, 0.295, 0.42, 0.15, 0.22);
+        leaf(4, 0.15, 0.02, 0.3, 0.38, -0.55, -0.25, 0.8, 0.29, 0.42, 0.23, 0.29);
+      }
+    }
+  }
+  {
+    const mesh = new THREE.InstancedMesh(
+      cropLeafGeo, cropLeafMat, cropLeaves.length,
+    );
+    const d = new THREE.Object3D();
+    d.rotation.order = "YXZ";
+    cropLeaves.forEach((leaf, i) => {
+      d.position.set(leaf.x, leaf.y, leaf.z);
+      d.rotation.set(leaf.pitch, leaf.yaw, leaf.roll);
+      d.scale.set(leaf.len * leaf.wid, leaf.len, leaf.len);
+      d.updateMatrix();
+      mesh.setMatrixAt(i, d.matrix);
+      mesh.setColorAt(i, leaf.color);
+    });
+    mesh.instanceMatrix.needsUpdate = true;
+    if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  group.add(buildBranchMesh(cropStems, cropStemMat));
 
   // Hedge row east of the path: every segment is the trimmed
   // hedge prototyped at the southern end — flat-ish faces and
@@ -3448,6 +4012,55 @@ export function buildWorld(scene: THREE.Scene): World {
     stone.castShadow = true;
     group.add(stone);
   }
+  // Riverbank shingle: hundreds of small flattened pebbles over
+  // the bare gravel and along the banks, one InstancedMesh. This
+  // is what makes the south bare ground read as 河原の裸地 rather
+  // than a beige mat; the painted grain alone was too flat. They
+  // sit 2-5cm proud, no colliders, and the ground insects that
+  // live there （イボバッタ) pick their way between them.
+  {
+    const pebbleCount = 640;
+    const pebbles = new THREE.InstancedMesh(
+      new THREE.IcosahedronGeometry(1, 0),
+      new THREE.MeshStandardMaterial({ roughness: 1, flatShading: true }),
+      pebbleCount,
+    );
+    const pebbleRand = seededRandom(20261224);
+    const pebbleTones = [0x9a917c, 0xafa284, 0xc2b69c, 0x948b78, 0xd0c4aa, 0xa3967e];
+    for (let i = 0; i < pebbleCount; i++) {
+      let pxPos: number, pzPos: number;
+      if (i < 430) {
+        // Bare gravel south of the house, thinning toward the
+        // short-grass edge so the transition stays gradual.
+        pxPos = 13.9 + pebbleRand() * 9.1;
+        pzPos = 30.9 + Math.pow(pebbleRand(), 0.72) * 3.0;
+      } else if (i < 510) {
+        pxPos = -21.6 + pebbleRand() * 1.5;
+        pzPos = -18 + pebbleRand() * 50;
+      } else if (i < 580) {
+        pxPos = 22.6 + pebbleRand() * 1.5;
+        pzPos = -18 + pebbleRand() * 50;
+      } else {
+        pxPos = -19 + pebbleRand() * 32;
+        pzPos = 33.3 + pebbleRand() * 1.1;
+      }
+      const r = 0.032 + pebbleRand() * 0.062;
+      dummy.position.set(pxPos, terrainHeight(pxPos, pzPos) + r * 0.32, pzPos);
+      dummy.rotation.set(
+        pebbleRand() * 0.6, pebbleRand() * Math.PI * 2, pebbleRand() * 0.6,
+      );
+      dummy.scale.set(r * (0.8 + pebbleRand() * 0.7), r * 0.45, r * (0.8 + pebbleRand() * 0.7));
+      dummy.updateMatrix();
+      pebbles.setMatrixAt(i, dummy.matrix);
+      color.setHex(pebbleTones[Math.floor(pebbleRand() * pebbleTones.length)]!);
+      color.offsetHSL(0, 0, (pebbleRand() - 0.5) * 0.06);
+      pebbles.setColorAt(i, color);
+    }
+    pebbles.instanceMatrix.needsUpdate = true;
+    if (pebbles.instanceColor) pebbles.instanceColor.needsUpdate = true;
+    pebbles.receiveShadow = true;
+    group.add(pebbles);
+  }
   // Rocks and fallen logs in the mountain forest, so the deep
   // slope reads as 山林 underfoot, not just trees on a ramp.
   for (let i = 0; i < 20; i++) {
@@ -3667,7 +4280,7 @@ export function buildWorld(scene: THREE.Scene): World {
     tint: {
       ground: groundMat,
       grass: grassMat,
-      leaves: [dioramaLeafMat, hedgeTrimMat, broadleafLeafMat, kudzuLeafMat],
+      leaves: [dioramaLeafMat, hedgeTrimMat, broadleafLeafMat, kudzuLeafMat, cropLeafMat],
     },
     updateGrass,
     setSusukiGrowth,

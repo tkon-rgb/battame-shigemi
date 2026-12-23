@@ -2257,10 +2257,10 @@ export class Game {
     this.world.setSusukiGrowth(growRaw * growRaw * (3 - 2 * growRaw));
     // Leaf materials in world.ts order: instanced leaf
     // clusters (white base, colour per instance), the trimmed
-    // hedge, broadleaf leaves and kudzu leaves. The hedge is
-    // clipped evergreen-ish, so it tints least.
-    const leafBase = ["#ffffff", "#47703a", "#ffffff", "#ffffff"];
-    const leafAutumn = ["#d99a55", "#5d6634", "#d99a55", "#c98a4a"];
+    // hedge, broadleaf leaves, kudzu leaves and crop leaves.
+    // The hedge is clipped evergreen-ish, so it tints least.
+    const leafBase = ["#ffffff", "#47703a", "#ffffff", "#ffffff", "#ffffff"];
+    const leafAutumn = ["#d99a55", "#5d6634", "#d99a55", "#c98a4a", "#d9b055"];
     tint.leaves.forEach((mat, i) => {
       mat.color
         .set(leafBase[i] as string)
