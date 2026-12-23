@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.7.1";
+const APP_VERSION = "0.7.2";
 
 
 /**
@@ -172,6 +172,20 @@ export function App() {
   const [playingClip, setPlayingClip] = useState<SpeciesId | null>(null);
   const stopClipRef = useRef<(() => void) | null>(null);
   const messageTimer = useRef<number | undefined>(undefined);
+  // Every toast goes through here so it always clears itself.
+  // Direct setMessage calls (delivery received, sleep error,
+  // box delivered) used to bypass the timer and stick forever.
+  const showMessage = (msg: string) => {
+    setMessage(msg);
+    window.clearTimeout(messageTimer.current);
+    messageTimer.current = window.setTimeout(() => setMessage(null), 6400);
+  };
+  // Sleep fade: black overlay fading in before the calendar
+  // advances, back out on waking. sleepFading blocks input for
+  // the whole sequence (the overlay also swallows pointers).
+  const [sleepFade, setSleepFade] = useState(false);
+  const [sleepFading, setSleepFading] = useState(false);
+  const sleepFadingRef = useRef(false);
   const queryClient = useQueryClient();
 
   const capturesQuery = useQuery({
@@ -348,7 +362,7 @@ export function App() {
       void queryClient.invalidateQueries({ queryKey: ["cage"] });
       gameRef.current?.setDeliveryBox(false);
       if (result.received.length > 0) {
-        setMessage(`${result.received.join("、")}を受け取った`);
+        showMessage(`${result.received.join("、")}を受け取った`);
         gameRef.current?.audio.ensureContext();
         gameRef.current?.audio.catchChime();
       }
@@ -375,7 +389,7 @@ export function App() {
       gameRef.current?.applySleep(result);
     },
     onError: (error) => {
-      setMessage(error instanceof Error ? error.message : "まだ眠くない。21時以降に寝れます");
+      showMessage(error instanceof Error ? error.message : "まだ眠くない。21時以降に寝れます");
     },
   });
 
@@ -473,7 +487,7 @@ export function App() {
         void queryClient.invalidateQueries({ queryKey: ["cage"] });
         if (result.delivered.length > 0) {
           gameRef.current?.showDeliveryBox();
-          setMessage("玄関に段ボールが届いた");
+          showMessage("玄関に段ボールが届いた");
         }
       });
     };
@@ -525,9 +539,7 @@ export function App() {
         recordMutateRef.current(result);
       },
       onMessage: (msg) => {
-        setMessage(msg);
-        window.clearTimeout(messageTimer.current);
-        messageTimer.current = window.setTimeout(() => setMessage(null), 6400);
+        showMessage(msg);
       },
       onDate: (day, _label, save, wd) => {
         setDayOfYear(day);
@@ -885,10 +897,40 @@ export function App() {
     if (!catchResult) gameRef.current?.setPaused(false);
   };
 
+  /**
+   * Sleep with a fade: darken over ~1s, advance the calendar
+   * (sleepMutation -> applySleep, incl. the Sunday->Friday week
+   * skip and deliveries) while black, then brighten over ~1s.
+   * Input is blocked throughout: the overlay swallows pointers
+   * and the world is paused, so keys/joystick do nothing.
+   */
+  const startSleep = async (game: Game) => {
+    if (sleepFadingRef.current) return;
+    sleepFadingRef.current = true;
+    setSleepFading(true);
+    game.setMove(0, 0);
+    game.setPaused(true);
+    // Next frame so the overlay mounts at opacity 0 and the
+    // transition actually runs.
+    await new Promise((r) => requestAnimationFrame(r));
+    setSleepFade(true);
+    await new Promise((r) => window.setTimeout(r, 1050));
+    try {
+      await sleepMutation.mutateAsync(game.calendarState);
+    } catch {
+      // onError already showed the message; just fade back in.
+    }
+    setSleepFade(false);
+    await new Promise((r) => window.setTimeout(r, 1050));
+    setSleepFading(false);
+    sleepFadingRef.current = false;
+    if (!catchResult) game.setPaused(false);
+  };
+
   /** Run the contextual action (button or E key). */
   const runContext = (action: ContextAction | null) => {
     const game = gameRef.current;
-    if (!game || !action) return;
+    if (!game || !action || sleepFadingRef.current) return;
     if (action === "shake") game.shakeBranch();
     else if (action === "stone") game.flipStone();
     else if (action === "log") game.flipLog();
@@ -898,7 +940,7 @@ export function App() {
     else if (action === "pc") openOrder();
     else if (action === "zukan") openCage();
     else if (action === "bed") {
-      if (game.trySleep()) sleepMutation.mutate(game.calendarState);
+      if (game.trySleep()) void startSleep(game);
     }
   };
   const runContextRef = useRef(runContext);
@@ -1153,6 +1195,16 @@ export function App() {
               {message}
             </p>
           </div>
+        )}
+
+        {/* Sleep fade overlay: above everything, blocks input
+            while fading (pointer events on, unlike the toasts). */}
+        {sleepFading && (
+          <div
+            aria-hidden
+            className="absolute inset-0 z-50 bg-black transition-opacity duration-1000 ease-in-out"
+            style={{ opacity: sleepFade ? 1 : 0 }}
+          />
         )}
 
         {/* Title screen: big title over the dusk satoyama and just

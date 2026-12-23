@@ -150,14 +150,24 @@ export function terrainHeight(x: number, z: number): number {
 
 /**
  * Height of the backdrop mountain mesh behind the tree line: the
- * terrain height, tapered down at its far west/east ends near the
- * seam so the ridge settles into the river valley instead of ending
- * in a floating cliff over the far banks.
+ * terrain height, tapered down beyond the ground's west/east
+ * edges so the ridge settles into the river valley instead of
+ * ending in a floating cliff over the far banks.
  */
 function mountainHeight(x: number, z: number): number {
-  const side = Math.min(1, Math.max(0, (Math.abs(x - 1) - 25) / 14));
-  const south = Math.min(1, Math.max(0, (GROUND.z0 - z) / 6));
-  return terrainHeight(x, z) * (1 - side * (1 - south) * 0.92);
+  // West/east of the playable ground the backdrop must fall away
+  // into the river valley at every z, not just near the seam:
+  // the old taper faded out northward, so the mountain plane
+  // bridged the west river at full slope height and ended in a
+  // floating plateau edge over the far bank (NW/NE corners).
+  // The taper starts just outside the ground rect, so the seam
+  // along the ground's north edge still matches terrainHeight.
+  const beyond = Math.max(GROUND.x0 - x, x - GROUND.x1, 0);
+  const t = Math.min(1, beyond / 4.2);
+  const side = t * t * (3 - 2 * t);
+  // Past full taper the plane sinks below the waterline, so no
+  // bare flat apron of mountain mesh shows over the river.
+  return terrainHeight(x, z) * (1 - side * 1.09);
 }
 
 /** Trees an insect can sing from: forest edge, scattered, garden, field. */
@@ -1044,6 +1054,35 @@ function groundTexture(): THREE.CanvasTexture {
   grad.addColorStop(0.92, "rgba(104,100,76,0.98)");
   grad.addColorStop(1, "rgba(74,74,56,1)");
   bank(GROUND.x0, 33.2, GROUND.x1, GROUND.z1, grad);
+  // North of z=-19 the west/east banks climb the mountain slope:
+  // the sand strip narrows and feathers out as the forest floor
+  // takes over, instead of the painted bank stopping dead at a
+  // ruler-straight line across the slope (the NW/NE seam).
+  const northBank = (edge: number, inward: number) => {
+    const segs: readonly (readonly [number, number, number])[] = [
+      // [centre offset inward from the edge, z, width]
+      [2.3, -16.8, 4.3], [1.95, -22, 3.6], [1.5, -26, 2.8],
+      [1.1, -30, 2.1], [0.8, -33, 1.6], [0.65, GROUND.z0, 1.35],
+    ];
+    // Alpha starts near the flat bank's strength where the two
+    // overlap and thins up the slope, so no step shows at z=-19.
+    const alphas = [0.85, 0.68, 0.56, 0.47, 0.4];
+    for (let i = 0; i < segs.length - 1; i++) {
+      const [o0, z0, w0] = segs[i]!;
+      const [o1, z1, w1] = segs[i + 1]!;
+      path(
+        [[edge + inward * o0, z0], [edge + inward * o1, z1]],
+        (w0 + w1) / 2, [164, 150, 108, alphas[i]!], 1.15,
+      );
+    }
+    // Dark wet edge hugging the waterline all the way up.
+    path(
+      [[edge + inward * 0.32, -18.4], [edge + inward * 0.3, GROUND.z0]],
+      0.85, [86, 88, 62, 0.5], 0.65,
+    );
+  };
+  northBank(GROUND.x0, 1);
+  northBank(GROUND.x1, -1);
   // Bank grain: fine sand and small stones, low contrast
   speckle(GROUND.x0, -19, -19.8, GROUND.z1, 2600, 0.025, 0.07, [
     [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
@@ -1054,6 +1093,13 @@ function groundTexture(): THREE.CanvasTexture {
   speckle(GROUND.x0, 33.4, GROUND.x1, GROUND.z1, 2600, 0.025, 0.07, [
     [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
   ], 0.16, 0.38);
+  // Grain on the narrowed north bank strips, kept inside them.
+  speckle(GROUND.x0, GROUND.z0, GROUND.x0 + 1.7, -18.5, 800, 0.025, 0.07, [
+    [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
+  ], 0.14, 0.32);
+  speckle(GROUND.x1 - 1.7, GROUND.z0, GROUND.x1, -18.5, 800, 0.025, 0.07, [
+    [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
+  ], 0.14, 0.32);
   // Wet sheen and grass creeping into the bank: a dark damp
   // band hugging each waterline, with short strokes where the
   // meadow gives way to shingle, so the shore transition reads
@@ -1076,6 +1122,14 @@ function groundTexture(): THREE.CanvasTexture {
   strokes(GROUND.x0 + 0.6, 33.3, GROUND.x1 - 0.6, 34.9, 1100, 0.1, 0.3, [
     [118, 140, 78, 1], [148, 156, 96, 1], [96, 122, 66, 1],
   ], 0.32);
+  // Grass creeping into the north bank strips too, so the
+  // feathered sand does not read as a painted ramp up the slope.
+  strokes(GROUND.x0 + 0.5, GROUND.z0 + 1, GROUND.x0 + 2.4, -17.5, 650, 0.1, 0.3, [
+    [96, 122, 66, 1], [118, 140, 78, 1], [80, 104, 56, 1],
+  ], 0.3);
+  strokes(GROUND.x1 - 2.4, GROUND.z0 + 1, GROUND.x1 - 0.5, -17.5, 650, 0.1, 0.3, [
+    [96, 122, 66, 1], [118, 140, 78, 1], [80, 104, 56, 1],
+  ], 0.3);
 
   // Silent-grasshopper habitats in the southern extension, painted
   // after the banks so their ground reads clearly: paddy mud
@@ -2579,16 +2633,25 @@ export function buildWorld(scene: THREE.Scene): World {
           Math.sin(along * 0.52 + phase) * 0.3 +
           Math.sin(along * 1.63 + phase * 2.1) * 0.11;
         // Where the mountain slope meets the river the bank is
-        // high; lift the landward end of the profile with it and
-        // let the lift fade out over the water.
+        // high. Lifting the whole profile with the slope dragged
+        // the foam line up the hillside as a white squiggle, so
+        // as the bank rises the profile instead slides outward
+        // and settles to a narrow wet band at the waterline,
+        // where the widened skirt meets the river.
         const lift = horizontal
           ? 0
           : terrainHeight(edge, along);
+        const steepT = Math.min(1, Math.max(0, (lift - 0.35) / 1.6));
+        const steep = steepT * steepT * (3 - 2 * steepT);
         const shade = 0.92 + rand() * 0.14;
         profile.forEach(([off, y], j) => {
           const t = j / (profile.length - 1);
-          const coord = edge + outward * (off + wobble * (1 - t * 0.55));
-          const yy = y + lift * Math.pow(1 - t, 1.6);
+          const steepOff = [1.2, 1.45, 1.7, 2.0, 2.5, 3.2, 4.2][j]!;
+          const steepY = [-0.02, -0.08, -0.16, -0.3, -0.37, -0.374, -0.376][j]!;
+          const offNow = off + (steepOff - off) * steep;
+          const coord = edge + outward * (offNow + wobble * (1 - t * 0.55) * (1 - steep * 0.6));
+          const yy =
+            (y + lift * Math.pow(1 - t, 1.6)) * (1 - steep) + steepY * steep;
           if (horizontal) positions.push(along, yy, coord);
           else positions.push(coord, yy, along);
           uvs.push(t, along / 3.2);
@@ -2603,8 +2666,8 @@ export function buildWorld(scene: THREE.Scene): World {
         }
       }
     };
-    addShore(GROUND.x0, -1, GROUND.z0 + 2, GROUND.z1, false, 0.7);
-    addShore(GROUND.x1, 1, GROUND.z0 + 2, GROUND.z1, false, 2.9);
+    addShore(GROUND.x0, -1, GROUND.z0 + 0.2, GROUND.z1, false, 0.7);
+    addShore(GROUND.x1, 1, GROUND.z0 + 0.2, GROUND.z1, false, 2.9);
     addShore(GROUND.z1, 1, GROUND.x0, GROUND.x1, true, 5.1);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -2675,13 +2738,28 @@ export function buildWorld(scene: THREE.Scene): World {
     const c = new THREE.Color();
     for (let i = 0; i < pos.count; i++) {
       const wx = mtnCx + pos.getX(i);
-      const wz = mtnCz - pos.getY(i);
+      let wz = mtnCz - pos.getY(i);
+      // The plane's south edge west/east of the ground would cut
+      // a straight line across the river valley; pull those edge
+      // vertices north by a hashed amount so the valley side
+      // meets the water irregularly.
+      const beyond = Math.max(GROUND.x0 - wx, wx - GROUND.x1, 0);
+      if (beyond > 0 && wz > GROUND.z0 - 0.01) {
+        const jag = Math.abs(Math.sin(wx * 7.13) * 43758.5453) % 1;
+        wz -= Math.min(1, beyond / 3) * (0.6 + jag * 3.2);
+        pos.setY(i, mtnCz - wz);
+      }
       const h = mountainHeight(wx, wz);
       pos.setZ(i, h);
       // Mottled by a hash of the vertex, lighter toward the ridge.
       const hash = Math.abs(Math.sin(wx * 12.9898 + wz * 78.233) * 43758.5453) % 1;
       c.copy(cDark).lerp(cMid, hash);
       c.lerp(cHigh, Math.min(1, Math.max(0, (h - 6) / 5)) * 0.7);
+      // Valley-side foot where the slope meets the river: wet
+      // bank earth instead of forest green right to the water.
+      if (h < 1.1) {
+        c.lerp(new THREE.Color("#6d6248"), Math.min(1, (1.1 - h) / 1.1) * 0.75);
+      }
       colors[i * 3] = c.r;
       colors[i * 3 + 1] = c.g;
       colors[i * 3 + 2] = c.b;
@@ -2719,6 +2797,10 @@ export function buildWorld(scene: THREE.Scene): World {
   const skirtTop = new THREE.Color("#8a7c56");
   const skirtMid = new THREE.Color("#6d6248");
   const skirtWet = new THREE.Color("#454434");
+  // Where the skirt climbs the mountain slope its lip is forest
+  // floor, not sand: the upper rows green over with height.
+  const skirtForest = new THREE.Color("#55603c");
+  const skirtEarth = new THREE.Color("#5d5a40");
   const addEdgeRibbon = (edgeX: number, outward: number) => {
     const steps = 72;
     const verts: number[] = [];
@@ -2731,12 +2813,19 @@ export function buildWorld(scene: THREE.Scene): World {
       const topY = terrainHeight(edgeX, z) + 0.02;
       // Three rows: lip, mid-slope, below the waterline. The
       // mid row bulges a touch and wanders, breaking the ruled
-      // straight slope.
+      // straight slope. Where the ground climbs the mountain
+      // the skirt widens with the height, so the slope side
+      // falls to the river as a bank face instead of a near-
+      // vertical wall the full height of the hill.
       const wobble = Math.sin(z * 0.52 + (edgeX < 0 ? 0.7 : 2.9)) * 0.18;
+      const bottomOff = 1.05 + Math.min(Math.max(topY, 0), 4.5) * 0.32;
+      const high = Math.min(1, Math.max(0, topY / 3));
+      const lip = skirtTop.clone().lerp(skirtForest, high);
+      const mid = skirtMid.clone().lerp(skirtEarth, high);
       const rows: readonly (readonly [number, number, THREE.Color])[] = [
-        [0, topY, skirtTop],
-        [0.52 + wobble, (topY - 0.45) / 2 - 0.04, skirtMid],
-        [1.05, -0.48, skirtWet],
+        [0, topY, lip],
+        [bottomOff * 0.52 + wobble, (topY - 0.45) / 2 - 0.04, mid],
+        [bottomOff, -0.48, skirtWet],
       ];
       const shade = 0.9 + rand() * 0.18;
       for (const [off, y, tone] of rows) {
@@ -3124,11 +3213,15 @@ export function buildWorld(scene: THREE.Scene): World {
           // invisible line well in front of them.
           -34.05 - Math.random() * 0.55
         : GROUND.z0 - 0.8 - Math.random() * 13.5;
-      const scale = treeLine
-        ? 1.5 + Math.random() * 0.45
-        : 1.3 + Math.random() * 0.9;
       const baseY =
         (treeLine ? terrainHeight(x, z) : mountainHeight(x, z)) - 0.15;
+      // Backdrop trees whose ground has tapered into the river
+      // valley would stand on the water; shrink them away.
+      const scale = treeLine
+        ? 1.5 + Math.random() * 0.45
+        : baseY < 0.55
+          ? 0.001
+          : 1.3 + Math.random() * 0.9;
       d.position.set(x, baseY, z);
       d.rotation.set(0, Math.random() * Math.PI, 0);
       d.scale.set(scale, scale, scale);
@@ -3238,10 +3331,20 @@ export function buildWorld(scene: THREE.Scene): World {
           Math.sin(along * 0.44 + phase) * 0.42 +
           Math.sin(along * 1.31 + phase * 1.7) * 0.16;
         const shade = 0.9 + rand() * 0.18;
+        // West/east strips sink under the water toward their
+        // north end, so the river widens into the mountain
+        // valley instead of the flat far bank ending in a
+        // straight edge across the channel at the NW/NE corner.
+        const sinkT = horizontal
+          ? 0
+          : Math.min(1, Math.max(0, (-21 - along) / 7));
+        const sink = sinkT * sinkT * (3 - 2 * sinkT);
         profile.forEach(([off, y, tone], j) => {
           const fade = Math.max(0, 1 - j / 3);
           const coord = edge + landward * (off + wobble * fade);
-          const yy = y + Math.sin(along * 0.23 + phase + j) * 0.035 * (j / profile.length);
+          const yy =
+            y + Math.sin(along * 0.23 + phase + j) * 0.035 * (j / profile.length)
+            - sink * (y + 0.55);
           if (horizontal) positions.push(along, yy, coord);
           else positions.push(coord, yy, along);
           c.set(tone).multiplyScalar(shade * (0.96 + rand() * 0.08));
@@ -3463,11 +3566,13 @@ export function buildWorld(scene: THREE.Scene): World {
   // and carry sprays of long narrow leaves (the same leaf build
   // as the broadleaf plants, stretched thin) instead of the old
   // icosahedron blobs that read as skewered dumplings. The low
-  // sasa tufts keep the diorama leaf clusters, so the ササキリ
-  // perch surfaces recorded below are exactly as before, as are
-  // the colliders. Fallen leaves litter the grove floor.
-  // Everything is instanced: culms, rings, branches, leaves,
-  // sasa clusters and litter are one draw call each.
+  // sasa tufts are likewise built only from thin stems and
+  // drooping leaf sprays — no round leaf-cluster core — while
+  // the ササキリ perch surfaces recorded below are exactly as
+  // before, as are the colliders. Fallen leaves litter the
+  // grove floor. Everything is instanced: culms, rings,
+  // branches (sasa stems included), leaves and litter are one
+  // draw call each.
   const bambooLeafGeo = (() => {
     // One bamboo leaf: origin at the petiole, extending +Z with
     // length 1, narrow and pointed, arching then drooping hard.
@@ -3516,7 +3621,6 @@ export function buildWorld(scene: THREE.Scene): World {
   }
   const bambooLeafList: BambooLeaf[] = [];
   const bambooBranches: BranchSeg[] = [];
-  const sasaClusters: LeafCluster[] = [];
   const pushBambooLeaf = (
     px: number, py: number, pz: number,
     azimuth: number, pitch: number, len: number, lightness: number,
@@ -3680,15 +3784,41 @@ export function buildWorld(scene: THREE.Scene): World {
       bambooSpray(top.x, top.y - 0.22, top.z, leanDir + 2.2, 5, 0.46, 0.21);
     }
     // Low sasa tuft at singing height; ササキリ sits on these, so
-    // the tuft is recorded as a perch surface, unchanged.
+    // the tuft is recorded as a perch surface, unchanged. The
+    // tuft itself is a small colony of thin stems rising from
+    // the ground and leaning outward, each carrying drooping
+    // sprays of the same narrow leaves as the culms above —
+    // deliberately no solid core, so it reads as sasa foliage
+    // rather than a round green ball.
     const lowX = x + (Math.random() - 0.5) * 0.5;
     const lowY = 0.78 + Math.random() * 0.3;
     const lowZ = z + (Math.random() - 0.5) * 0.5;
-    addLeafClusters(
-      sasaClusters, lowX, lowY, lowZ, 0.36,
-      0.268 + Math.random() * 0.03, 5, 0.01, 0.72,
-    );
-    bambooSpray(lowX, lowY + 0.1, lowZ, Math.random() * Math.PI * 2, 9, 0.46, 0.2);
+    const sasaStems = 7 + Math.floor(Math.random() * 3);
+    for (let sIdx = 0; sIdx < sasaStems; sIdx++) {
+      // Stems spread over the same footprint the old cluster
+      // occupied, taller near the middle, shorter at the edge.
+      const ang = Math.random() * Math.PI * 2;
+      const dist = Math.sqrt(Math.random());
+      const baseX = lowX + Math.cos(ang) * dist * 0.34;
+      const baseZ = lowZ + Math.sin(ang) * dist * 0.24;
+      const topY = lowY + 0.16 - dist * 0.22 + (Math.random() - 0.5) * 0.14;
+      const leanOut = 0.1 + dist * 0.22 + Math.random() * 0.08;
+      const midX = baseX + Math.cos(ang) * leanOut * 0.4;
+      const midZ = baseZ + Math.sin(ang) * leanOut * 0.4;
+      const tipX = baseX + Math.cos(ang) * leanOut;
+      const tipZ = baseZ + Math.sin(ang) * leanOut;
+      const stemBase = new THREE.Vector3(baseX, 0, baseZ);
+      const stemMid = new THREE.Vector3(midX, topY * 0.55, midZ);
+      const stemTip = new THREE.Vector3(tipX, topY, tipZ);
+      bambooBranches.push({ from: stemBase, to: stemMid, radius: 0.011 });
+      bambooBranches.push({ from: stemMid, to: stemTip, radius: 0.008 });
+      // Leaf sprays along the upper stem and at the tip, fanning
+      // outward and drooping; inner stems spray in every
+      // direction so the crown has no bare side.
+      const sprayDir = dist < 0.35 ? Math.random() * Math.PI * 2 : ang;
+      bambooSpray(midX, topY * 0.72, midZ, sprayDir, 3, 0.4, 0.18);
+      bambooSpray(tipX, topY, tipZ, sprayDir, 5, 0.46, 0.2);
+    }
     perchSurfaces.push({
       kind: "bamboo",
       cx: lowX,
@@ -3710,7 +3840,6 @@ export function buildWorld(scene: THREE.Scene): World {
     bambooBranches,
     new THREE.MeshStandardMaterial({ color: "#4c7a3c", roughness: 1, flatShading: true }),
   ));
-  group.add(buildClusterMesh(sasaClusters));
   {
     const leaves = new THREE.InstancedMesh(
       bambooLeafGeo,
@@ -7214,8 +7343,11 @@ const windowMat = new THREE.MeshStandardMaterial({
     // Shore lines the clumps root along: [fixed coord, along0,
     // along1, horizontal]. Near shore first, then far shore.
     const shores: readonly (readonly [number, number, number, boolean])[] = [
-      [GROUND.x0 - 0.15, -24, 36.4, false],
-      [GROUND.x1 + 0.15, -24, 36.4, false],
+      // Near-shore reeds stop where the bank starts climbing
+      // the mountain slope; further north they would root
+      // inside the skirt face.
+      [GROUND.x0 - 0.15, -16.5, 36.4, false],
+      [GROUND.x1 + 0.15, -16.5, 36.4, false],
       [GROUND.z1 + 0.15, -23.8, 26.2, true],
       [-29.9, -26, 40, false],
       [31.9, -26, 40, false],
