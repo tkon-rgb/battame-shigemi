@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.6.4";
+const APP_VERSION = "0.6.5";
 
 const SERIF = '"Hiragino Mincho ProN", "Yu Mincho", "Noto Serif JP", serif';
 
@@ -1146,10 +1146,11 @@ export function App() {
           </div>
         )}
 
-        {/* Message toast: one line at top center, under the HUD pill. */}
+        {/* Message toast: up to two wrapped lines at top center,
+            under the HUD pill. Never ellipsized (v0.6.5). */}
         {message && started && !catchResult && !catchBanner && (
           <div className="message-toast pointer-events-none absolute inset-x-0 top-28 z-20 flex justify-center px-4 landscape:top-20">
-            <p className="max-w-[62vw] overflow-hidden text-ellipsis whitespace-nowrap rounded-full bg-[#141a33]/78 px-4 py-1.5 text-center text-sm backdrop-blur-sm">
+            <p className="max-w-[min(92vw,34rem)] break-words rounded-2xl bg-[#141a33]/78 px-4 py-1.5 text-center text-sm leading-snug backdrop-blur-sm landscape:max-w-[min(70vw,34rem)]">
               {message}
             </p>
           </div>
