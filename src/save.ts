@@ -597,7 +597,7 @@ export interface SaveStore {
   /** Sleep in the bed: validates the hour, advances the weekend
    *  calendar, drops orders in the doorstep box on a Friday
    *  wake-up (unopened), and saves
-   *  the new progress. Throws 「まだ眠くない」 before 22:00 /
+   *  the new progress. Throws 「まだ眠くない。21時以降に寝れます」 before 21:00 /
    *  after 6:00. */
   sleep(args: {
     dayOfYear: number;
@@ -1188,7 +1188,7 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
     sleep(args) {
       const next = nextAfterSleep(args);
       if (!next) {
-        throw new Error("まだ眠くない");
+        throw new Error("まだ眠くない。21時以降に寝れます");
       }
       const save = load();
       const { row: wallet } = ensureWallet(save);

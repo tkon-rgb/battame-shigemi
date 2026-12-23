@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.6.7";
+const APP_VERSION = "0.6.8";
 
 
 /**
@@ -375,7 +375,7 @@ export function App() {
       gameRef.current?.applySleep(result);
     },
     onError: (error) => {
-      setMessage(error instanceof Error ? error.message : "まだ眠くない");
+      setMessage(error instanceof Error ? error.message : "まだ眠くない。21時以降に寝れます");
     },
   });
 
@@ -1460,7 +1460,7 @@ export function App() {
                 <li>・移動は画面左側のスティック。🎥で俯瞰／一人称を切替</li>
                 <li>・一人称は右側ドラッグで見回す</li>
                 <li>・PCはWASD移動、スペースで捕る、Shiftでそっと歩く、Eで木／石、L・Fで視点切替</li>
-                <li>・家の中のベッドで22時以降だけ寝れる。朝6時に起きて、日曜夜に寝ると次の金曜夕方へ（季節も進む）</li>
+                <li>・家の中のベッドで21時以降だけ寝れる。朝6時に起きて、日曜夜に寝ると次の金曜夕方へ（季節も進む）</li>
                 <li>・時間は進み続け、日付・曜日・時刻は保存され、続きから始まる（7月20日金曜〜11月10日、次は新しい夏）</li>
               </ul>
               <h3

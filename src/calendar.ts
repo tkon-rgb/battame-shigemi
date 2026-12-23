@@ -12,7 +12,7 @@ export const SEASON_START = 201; // Jul 20
 export const SEASON_END = 314; // Nov 10
 export const FRIDAY_START_MIN = 1050; // 17:30
 export const WAKE_MIN = 360; // 6:00
-export const SLEEP_FROM_MIN = 1320; // 22:00
+export const SLEEP_FROM_MIN = 1260; // 21:00
 
 export function isWeekday(value: unknown): value is Weekday {
   return (
@@ -24,9 +24,9 @@ export function isWeekday(value: unknown): value is Weekday {
 }
 
 /**
- * Sleep is allowed from 22:00 through the small hours. Once the
+ * Sleep is allowed from 21:00 through the small hours. Once the
  * clock passes 6:00 the day cannot be slept away (no daytime
- * naps): an all-nighter stays up until the next 22:00.
+ * naps): an all-nighter stays up until the next 21:00.
  */
 export function canSleep(clockMin: number): boolean {
   return clockMin >= SLEEP_FROM_MIN || clockMin < WAKE_MIN;

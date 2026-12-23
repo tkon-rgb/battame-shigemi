@@ -975,16 +975,16 @@ describe("static save store", () => {
 
   it("sleeps through the weekend and skips workdays to Friday", () => {
     const store = createSaveStore(memoryStorage());
-    // Before 22:00 and after 6:00 there is no sleeping.
+    // Before 21:00 and after 6:00 there is no sleeping.
     expect(() =>
       store.sleep({ dayOfYear: 201, weekday: 0, clockMin: 1200 }),
-    ).toThrow("まだ眠くない");
+    ).toThrow("まだ眠くない。21時以降に寝れます");
     expect(() =>
       store.sleep({ dayOfYear: 202, weekday: 1, clockMin: 600 }),
-    ).toThrow("まだ眠くない");
-    // Friday night -> Saturday 6:00, Saturday night -> Sunday 6:00.
+    ).toThrow("まだ眠くない。21時以降に寝れます");
+    // Friday at 21:00 -> Saturday 6:00, Saturday night -> Sunday 6:00.
     expect(
-      store.sleep({ dayOfYear: 201, weekday: 0, clockMin: 1350 }),
+      store.sleep({ dayOfYear: 201, weekday: 0, clockMin: 1260 }),
     ).toMatchObject({
       dayOfYear: 202,
       weekday: 1,

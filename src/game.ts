@@ -1097,15 +1097,15 @@ export class Game {
   }
 
   /**
-   * The bed button: true when it is sleepable time (22:00-6:00),
-   * otherwise the short 「まだ眠くない」 hint and false. The App
+   * The bed button: true when it is sleepable time (21:00-6:00),
+   * otherwise the short 「まだ眠くない。21時以降に寝れます」 hint and false. The App
    * then runs the save-layer sleep (calendar + delivery) and
    * hands the result to applySleep.
    */
   trySleep(): boolean {
     if (!this.indoor) return false;
     if (!canSleep(this.clockMin)) {
-      this.announceRepeat("not-sleepy", "まだ眠くない", 4000);
+      this.announceRepeat("not-sleepy", "まだ眠くない。21時以降に寝れます", 4000);
       return false;
     }
     return true;
