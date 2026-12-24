@@ -773,6 +773,17 @@ export class Game {
   private lastClockLabel = "";
   private raf = 0;
   private lastTime = 0;
+  /** Dynamic resolution (v0.7.6): the satoyama is heavy enough
+   *  that dense spots (forest, paddy, bamboo) occasionally drop
+   *  frames on a phone at the full pixel ratio. Rather than
+   *  softening the picture everywhere, watch the frame time and
+   *  step the pixel ratio down only while frames are actually
+   *  being dropped, then ease back up after a long stable run.
+   *  Steps are ratios, capped by the device pixel ratio (max 2). */
+  private pixelRatioStep = 0;
+  private frameMsEma = 16.7;
+  private frameCount = 0;
+  private stableEvals = 0;
   private running = false;
   private paused = false;
   /** While paused for the catch card, the surrounding insects keep
@@ -945,8 +956,10 @@ export class Game {
       this.lastTime = performance.now();
       const loop = (now: number) => {
         this.raf = requestAnimationFrame(loop);
-        const dt = Math.max(0, Math.min(0.05, (now - this.lastTime) / 1000));
+        const frameMs = now - this.lastTime;
+        const dt = Math.max(0, Math.min(0.05, frameMs / 1000));
         this.lastTime = now;
+        if (!this.paused) this.trackFrameTime(frameMs);
         try {
           if (!this.paused) this.update(dt);
           else if (this.keepVoicesWhilePaused) this.updateAmbientVoices(dt);
@@ -1719,14 +1732,48 @@ export class Game {
 
   // ------------------------------------------------------------- internals
 
+  /** Pixel-ratio ladder for dynamic resolution; step 0 is the
+   *  full ratio the game always used. */
+  private pixelRatio(): number {
+    const cap = Math.min(window.devicePixelRatio || 1, 2);
+    const steps = [cap, 1.75, 1.5, 1.25, 1];
+    return Math.min(cap, steps[this.pixelRatioStep] as number);
+  }
+
+  private trackFrameTime(frameMs: number): void {
+    // Ignore tab-switch / hitch outliers; judge on the trend.
+    if (frameMs <= 0 || frameMs > 100) return;
+    this.frameMsEma += (frameMs - this.frameMsEma) * 0.05;
+    if (++this.frameCount < 45) return;
+    this.frameCount = 0;
+    const maxStep = 4;
+    if (this.frameMsEma > 19.5 && this.pixelRatioStep < maxStep) {
+      // Dropping frames regularly (~below 50fps): soften a step.
+      // At 1.5 the fill cost is 56% of full ratio, at 1.25 39%.
+      this.pixelRatioStep++;
+      this.stableEvals = 0;
+      this.resize();
+    } else if (this.pixelRatioStep > 0 && this.frameMsEma < 17.2) {
+      // Holding vsync: only climb back after ~7s of it, so a
+      // brief clearing between thickets does not oscillate.
+      if (++this.stableEvals >= 10) {
+        this.pixelRatioStep--;
+        this.stableEvals = 0;
+        this.resize();
+      }
+    } else {
+      this.stableEvals = 0;
+    }
+  }
+
   private resize(): void {
     const parent = this.canvas.parentElement;
     if (!parent) return;
     const w = parent.clientWidth;
     const h = parent.clientHeight;
     if (w === 0 || h === 0) return;
+    this.renderer.setPixelRatio(this.pixelRatio());
     this.renderer.setSize(w, h, false);
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
   }

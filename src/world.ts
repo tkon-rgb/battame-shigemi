@@ -3726,6 +3726,11 @@ export function buildWorld(scene: THREE.Scene): World {
       s: 0.8 + Math.random() * 0.7,
     });
   }
+  // Their instance matrices are rewritten as they grow, so the
+  // spatial chunking at the end of buildWorld must leave them
+  // whole (they are small: 160 stalks and plumes in one field).
+  susukiStalks.userData.keepWhole = true;
+  susukiPlumes.userData.keepWhole = true;
   group.add(susukiStalks);
   group.add(susukiPlumes);
   let susukiGrowth = -1;
@@ -7813,11 +7818,17 @@ const windowMat = new THREE.MeshStandardMaterial({
   const sun = new THREE.DirectionalLight("#ffd9a0", 2.0);
   sun.position.set(-30, 34, 12);
   sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -40;
-  sun.shadow.camera.right = 40;
-  sun.shadow.camera.top = 40;
-  sun.shadow.camera.bottom = -40;
+  // The shadow camera follows the player (game.ts aims the sun
+  // at them), so it only has to cover what the overhead camera
+  // can show plus casters just outside the frame: +-30m at
+  // 1536px is the same texel density the old +-40m at 2048px
+  // had, with 44% fewer shadow texels to fill every frame and
+  // the far side of the satoyama culled out of the shadow pass.
+  sun.shadow.mapSize.set(1536, 1536);
+  sun.shadow.camera.left = -30;
+  sun.shadow.camera.right = 30;
+  sun.shadow.camera.top = 30;
+  sun.shadow.camera.bottom = -30;
   sun.shadow.camera.far = 110;
   sun.shadow.bias = -0.0006;
   group.add(sun);
@@ -7830,6 +7841,108 @@ const windowMat = new THREE.MeshStandardMaterial({
   fill.position.set(30, 18, -12);
   group.add(fill);
   group.add(fill.target);
+
+  // ---- Frame-rate pass (v0.7.6) ----
+  // The graphics update left the scene at ~1.8M triangles, and
+  // the big instanced sets (grass, crop and bamboo leaves, rice,
+  // tree crowns, pebbles...) each span the whole satoyama, so
+  // their bounding sphere always intersects the camera: every
+  // tuft on the map was vertex-processed every frame, and every
+  // shadow caster again in the shadow pass (~0.87M triangles),
+  // even with the overhead camera showing a 30m slice. Split
+  // each large static InstancedMesh into 10m spatial chunks
+  // sharing geometry and material, so frustum culling (camera
+  // and shadow camera alike) drops the far side of the map.
+  // Instances, colours and flags are copied verbatim, so the
+  // picture is unchanged; only the draw-call count grows (by
+  // roughly two hundred small calls, far cheaper than the
+  // million off-screen triangles they replace). Meshes whose
+  // matrices are rewritten after build (susuki growth) opt out
+  // with userData.keepWhole.
+  group.updateMatrixWorld(true);
+  {
+    const CELL = 10;
+    const targets: THREE.InstancedMesh[] = [];
+    group.traverse((obj) => {
+      if (!(obj instanceof THREE.InstancedMesh)) return;
+      if (obj.userData.keepWhole) return;
+      const geo = obj.geometry;
+      const geoTris =
+        (geo.index ? geo.index.count : geo.attributes.position.count) / 3;
+      if (obj.count >= 160 && geoTris * obj.count >= 5000) targets.push(obj);
+    });
+    const m = new THREE.Matrix4();
+    const world = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    for (const mesh of targets) {
+      const parent = mesh.parent;
+      if (!parent) continue;
+      const parentInv = new THREE.Matrix4()
+        .copy(parent.matrixWorld)
+        .invert();
+      const buckets = new Map<string, number[]>();
+      for (let i = 0; i < mesh.count; i++) {
+        mesh.getMatrixAt(i, m);
+        world.multiplyMatrices(mesh.matrixWorld, m);
+        pos.setFromMatrixPosition(world);
+        const key = `${Math.floor(pos.x / CELL)},${Math.floor(pos.z / CELL)}`;
+        const bucket = buckets.get(key);
+        if (bucket) bucket.push(i);
+        else buckets.set(key, [i]);
+      }
+      if (buckets.size <= 1) continue; // already local; culling works
+      const chunks: THREE.InstancedMesh[] = [];
+      const color = new THREE.Color();
+      for (const indices of buckets.values()) {
+        const chunk = new THREE.InstancedMesh(
+          mesh.geometry,
+          mesh.material,
+          indices.length,
+        );
+        indices.forEach((src, dst) => {
+          mesh.getMatrixAt(src, m);
+          world.multiplyMatrices(mesh.matrixWorld, m);
+          chunk.setMatrixAt(dst, m.multiplyMatrices(parentInv, world));
+          if (mesh.instanceColor) {
+            mesh.getColorAt(src, color);
+            chunk.setColorAt(dst, color);
+          }
+        });
+        chunk.instanceMatrix.needsUpdate = true;
+        if (chunk.instanceColor) chunk.instanceColor.needsUpdate = true;
+        chunk.castShadow = mesh.castShadow;
+        chunk.receiveShadow = mesh.receiveShadow;
+        chunk.renderOrder = mesh.renderOrder;
+        chunk.visible = mesh.visible;
+        chunk.name = mesh.name;
+        chunk.computeBoundingSphere();
+        parent.add(chunk);
+        chunks.push(chunk);
+      }
+      parent.remove(mesh);
+      // Keep the returned grass list pointing at live meshes.
+      const gi = grass.indexOf(mesh);
+      if (gi >= 0) grass.splice(gi, 1, ...chunks);
+    }
+  }
+  // Everything left in the world group is static scenery except
+  // the flip stones/logs (their own position animates) — tree
+  // shake moves a parent group, which still propagates to
+  // frozen children. Freezing matrixAutoUpdate skips recomposing
+  // ~700 local matrices a frame for no visual change.
+  {
+    const animated = new Set<THREE.Object3D>([
+      ...flipStones.map((s) => s.mesh),
+      ...flipLogs.map((l) => l.mesh),
+    ]);
+    group.updateMatrixWorld(true);
+    group.traverse((obj) => {
+      if (obj instanceof THREE.Mesh && !animated.has(obj)) {
+        obj.updateMatrix();
+        obj.matrixAutoUpdate = false;
+      }
+    });
+  }
 
   scene.add(group);
   return {
@@ -8818,6 +8931,12 @@ export function buildInsect(
  * Cast only once the body is plainly there.
  */
 export function setModelOpacity(model: THREE.Group, opacity: number): void {
+  // Called for every insect every frame; most are far away with
+  // a steady opacity (0, hidden), so skip the traverse unless
+  // the value actually moved.
+  const applied = model.userData.appliedOpacity as number | undefined;
+  if (applied !== undefined && Math.abs(applied - opacity) < 0.001) return;
+  model.userData.appliedOpacity = opacity;
   model.traverse((obj) => {
     if (obj instanceof THREE.Mesh) {
       const mat = obj.material as THREE.MeshStandardMaterial;
