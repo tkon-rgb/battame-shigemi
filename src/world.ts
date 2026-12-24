@@ -1630,7 +1630,7 @@ const GRASS_ZONES: GrassZone[] = [
     accept: (x, z) =>
       !inRect(x, z, 16.8, 18.45, 24.3, 25.7) &&
       !inRect(x, z, 20.55, 22.4, 24.3, 25.7) &&
-      !nearAny(x, z, [[23, 25.2, 0.62], [14.5, 24.5, 0.45]]),
+      !nearAny(x, z, [[23, 25.2, 0.62], [11.2, 24.9, 0.62], [14.5, 24.5, 0.45]]),
   },
   {
     // West side garden beside the house.
@@ -1729,7 +1729,7 @@ const GRASS_ZONES: GrassZone[] = [
       !nearAny(x, z, [
         [-16, -18.6, 1.05], [-6, -18.2, 0.95], [4, -18.6, 1.0],
         [14, -18.2, 0.95], [20.5, -15.5, 0.9], [-10.5, -17.2, 0.55],
-        [0.5, -17.5, 0.55], [10.5, -17.2, 0.55],
+        [10.5, -17.2, 0.55],
       ]),
   },
   {
@@ -3300,7 +3300,9 @@ export function buildWorld(scene: THREE.Scene): World {
   // always leave a walkable gap between them, whatever the random
   // draw: the rows must never seal shut across the slope.
   for (let x = -23; x <= 25; x += 3.4) {
-    addTree(x + (Math.random() - 0.5) * 0.9, -25.6 - Math.random() * 1.6, 1.2 + Math.random() * 0.5);
+    const tx = x + (Math.random() - 0.5) * 0.9;
+    if (Math.abs(tx) < 2.3) continue; // the path climbs through
+    addTree(tx, -25.6 - Math.random() * 1.6, 1.2 + Math.random() * 0.5);
   }
   for (const [rowZ, step] of [[-29.3, 3.8], [-32.4, 4.2]] as const) {
     for (let x = -22; x <= 24; x += step) {
@@ -4799,8 +4801,11 @@ export function buildWorld(scene: THREE.Scene): World {
   // surface on top for the grasshopper to sit on) rather than
   // another bush blob — and not as a succulent, which the old
   // flat bright radial leaves did. One instanced leaf geometry
-  // for all 14 plants; the perch surface and collider are
-  // unchanged.
+  // for all 13 plants; each plant records its own perch surface
+  // and collider in addBroadleaf. None stands on a dirt path:
+  // the forest-edge plant that sat in the middle of the
+  // mountain path (0.5, -17.5) was removed in v0.7.7, perch
+  // surface and collider with it.
   const broadleafLeafMat = new THREE.MeshStandardMaterial({
     color: "#ffffff",
     roughness: 1,
@@ -4909,10 +4914,12 @@ export function buildWorld(scene: THREE.Scene): World {
   addBroadleaf(7.5, 0.5, 1.1);
   addBroadleaf(7.5, 8.5, 1.0);
   addBroadleaf(-10.5, -17.2, 1.05);
-  addBroadleaf(0.5, -17.5, 1.0);
   addBroadleaf(10.5, -17.2, 1.05);
   addBroadleaf(-6.2, 25.6, 1.0);
-  addBroadleaf(11.2, 25.4, 1.05);
+  // North of the branch path, far enough that the drooping
+  // leaves clear its feathered edge (was 25.4, leaves overhanging
+  // the dirt).
+  addBroadleaf(11.2, 24.9, 1.05);
   addBroadleaf(23, 25.2, 1.0);
   addBroadleaf(-5.8, 32.8, 1.0);
   addBroadleaf(12.8, 33.2, 1.0);
@@ -5055,6 +5062,13 @@ export function buildWorld(scene: THREE.Scene): World {
   for (let x = 12.9; x < 23.4; x += 1.15) {
     const rowHue = (Math.random() - 0.5) * 0.02;
     for (let z = -12.4; z < 10.6; z += 1.05) {
+      // No plants rooted in the two cross paths (z = -4.5 / 3.4,
+      // where the ridge plots already gap): the z = 3.35 row sat
+      // squarely in the southern path, and the flat cabbage rows
+      // flanking the northern one (z = -5.05 / -4.0) covered it
+      // with leaves from both sides. Their perch surfaces go
+      // with them; the remaining crop surfaces are plenty.
+      if (Math.abs(z + 4.5) < 0.6 || Math.abs(z - 3.4) < 0.6) continue;
       const cx = x + (Math.random() - 0.5) * 0.2;
       const cz = z + (Math.random() - 0.5) * 0.3;
       const s = 0.8 + Math.random() * 0.55;
