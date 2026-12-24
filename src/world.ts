@@ -122,6 +122,64 @@ export function isWetHabitat(zone: HabitatZone, x: number, z: number): boolean {
 const GROUND = { x0: -24.2, x1: 26.6, z0: -35.8, z1: 36.6 };
 
 /**
+ * The shoreline's meander (v0.7.5): how far the waterline sits
+ * outward from the ground rect's straight edge at a given point
+ * along a shore, in metres. One shared curve drives the ground
+ * mesh edge, the painted sand bank, the bank skirt, the shallow
+ * ribbon and the reeds/rocks, so every layer wanders together
+ * instead of each tracing the rect — three straight bands in
+ * register read as a board nailed along the river (2026-12-24
+ * player screenshot). Purely visual: PLAY, WET_AREAS, colliders
+ * and insect anchors keep their straight-edged definitions, and
+ * the meander stays well outside the playable bank.
+ */
+const SHORE_PHASE = { west: 0.7, east: 2.9, south: 5.1 } as const;
+function shoreMeander(along: number, phase: number): number {
+  return (
+    Math.sin(along * 0.34 + phase) * 0.42 +
+    Math.sin(along * 0.83 + phase * 1.7) * 0.24 +
+    Math.sin(along * 2.17 + phase * 0.6) * 0.08
+  );
+}
+/** Small height undulation of the bank lip, so the shore's
+ *  cross-section rises and settles along its length instead of
+ *  running at one ruled height. Faded out where the bank climbs
+ *  the mountain slope (callers scale by height). */
+function shoreBump(along: number, phase: number): number {
+  return (
+    Math.sin(along * 1.31 + phase * 2.3) * 0.035 +
+    Math.sin(along * 3.7 + phase) * 0.018
+  );
+}
+/**
+ * Height of the bank's cross-section (v0.7.5, second pass): the
+ * ground itself eases down toward the water over the last 2.3m
+ * instead of running flat to a ruled edge and dropping off a
+ * dark skirt — that flat plateau with a black rim read as a
+ * board laid along the river in first person. `d` is metres
+ * inland from the ground edge; the slope starts outside the
+ * playable bank on every side (west/east/south PLAY stops
+ * 2.6m from the edge), so walking and insect anchors, which
+ * take flat terrainHeight, are untouched. Depth and mid-slope
+ * bulge vary along the shore, so the water laps higher in some
+ * stretches and a dry sand lip stands in others.
+ */
+function shoreSlopeY(d: number, along: number, phase: number): number {
+  if (d >= 2.3) return 0;
+  const t = Math.min(1, Math.max(0, 1 - d / 2.3));
+  const smooth = t * t * (3 - 2 * t);
+  const depth =
+    0.34 +
+    Math.sin(along * 0.57 + phase * 1.9) * 0.045 +
+    Math.sin(along * 1.71 + phase) * 0.02;
+  const bulge =
+    Math.sin(Math.PI * t) *
+    (Math.sin(along * 0.91 + phase * 1.3) * 0.028 +
+      Math.sin(along * 2.63 + phase) * 0.012);
+  return -depth * smooth + bulge;
+}
+
+/**
  * Ground height at (x, z). Flat across the fields, garden and south
  * habitats; from the forest edge (z=-13.5) it climbs in three smooth
  * stages — the forest slope to the old forest row, the steeper
@@ -1036,37 +1094,57 @@ function groundTexture(): THREE.CanvasTexture {
     ], 0.2, 0.42);
   }
 
-  // River banks: pale sand/gravel easing into a dark wet edge at the
-  // waterline, on the west, south and east. The rivers end at the
-  // mountain foot; north is slope and forest floor all the way up.
-  const bank = (
-    x0: number, z0: number, x1: number, z1: number,
-    grad: CanvasGradient,
+  // River banks: pale sand/gravel easing into a dark wet edge at
+  // the waterline, on the west, south and east. The rivers end at
+  // the mountain foot; north is slope and forest floor all the way
+  // up. The grass-to-sand boundary follows the shared shore
+  // meander (scaled down, so the sand strip itself narrows and
+  // widens along the river) instead of running parallel to the
+  // waterline at a fixed distance — two straight lines with a
+  // flat gradient between them read as a board (v0.7.5).
+  const wavyBank = (
+    edge: number, outward: number, innerDist: number,
+    along0: number, along1: number, horizontal: boolean, phase: number,
   ) => {
+    const innerCoord = edge - outward * innerDist;
+    const grad = horizontal
+      ? g.createLinearGradient(0, pz(innerCoord), 0, pz(edge + outward * 0.6))
+      : g.createLinearGradient(px(innerCoord), 0, px(edge + outward * 0.6), 0);
+    grad.addColorStop(0, "rgba(164,150,108,0)");
+    grad.addColorStop(0.42, "rgba(172,158,116,0.78)");
+    grad.addColorStop(0.72, "rgba(154,142,106,0.92)");
+    grad.addColorStop(0.9, "rgba(124,118,92,0.97)");
+    grad.addColorStop(1, "rgba(98,96,74,1)");
     g.fillStyle = grad;
-    g.fillRect(px(x0), pz(z0), px(x1) - px(x0), pz(z1) - pz(z0));
+    g.beginPath();
+    const steps = Math.max(8, Math.round((along1 - along0) / 0.8));
+    for (let i = 0; i <= steps; i++) {
+      const along = along0 + (i / steps) * (along1 - along0);
+      const coord =
+        edge -
+        outward *
+          (innerDist -
+            shoreMeander(along, phase) * 0.62 -
+            Math.sin(along * 3.1 + phase) * 0.12);
+      const x = horizontal ? px(along) : px(coord);
+      const y = horizontal ? pz(coord) : pz(along);
+      if (i === 0) g.moveTo(x, y);
+      else g.lineTo(x, y);
+    }
+    const outer = edge + outward * 0.6;
+    if (horizontal) {
+      g.lineTo(px(along1), pz(outer));
+      g.lineTo(px(along0), pz(outer));
+    } else {
+      g.lineTo(px(outer), pz(along1));
+      g.lineTo(px(outer), pz(along0));
+    }
+    g.closePath();
+    g.fill();
   };
-  let grad = g.createLinearGradient(px(-19.5), 0, px(GROUND.x0), 0);
-  grad.addColorStop(0, "rgba(164,150,108,0)");
-  grad.addColorStop(0.5, "rgba(172,158,116,0.82)");
-  grad.addColorStop(0.78, "rgba(146,134,100,0.94)");
-  grad.addColorStop(0.92, "rgba(104,100,76,0.98)");
-  grad.addColorStop(1, "rgba(74,74,56,1)");
-  bank(GROUND.x0, -19, -19.5, GROUND.z1, grad);
-  grad = g.createLinearGradient(px(22), 0, px(GROUND.x1), 0);
-  grad.addColorStop(0, "rgba(164,150,108,0)");
-  grad.addColorStop(0.5, "rgba(172,158,116,0.82)");
-  grad.addColorStop(0.78, "rgba(146,134,100,0.94)");
-  grad.addColorStop(0.92, "rgba(104,100,76,0.98)");
-  grad.addColorStop(1, "rgba(74,74,56,1)");
-  bank(22, -19, GROUND.x1, GROUND.z1, grad);
-  grad = g.createLinearGradient(0, pz(33.2), 0, pz(GROUND.z1));
-  grad.addColorStop(0, "rgba(164,150,108,0)");
-  grad.addColorStop(0.5, "rgba(172,158,116,0.82)");
-  grad.addColorStop(0.78, "rgba(146,134,100,0.94)");
-  grad.addColorStop(0.92, "rgba(104,100,76,0.98)");
-  grad.addColorStop(1, "rgba(74,74,56,1)");
-  bank(GROUND.x0, 33.2, GROUND.x1, GROUND.z1, grad);
+  wavyBank(GROUND.x0, -1, 4.7, -19, GROUND.z1, false, SHORE_PHASE.west);
+  wavyBank(GROUND.x1, 1, 4.6, -19, GROUND.z1, false, SHORE_PHASE.east);
+  wavyBank(GROUND.z1, 1, 3.4, GROUND.x0, GROUND.x1, true, SHORE_PHASE.south);
   // North of z=-19 the west/east banks climb the mountain slope:
   // the sand strip narrows and feathers out as the forest floor
   // takes over, instead of the painted bank stopping dead at a
@@ -1097,13 +1175,13 @@ function groundTexture(): THREE.CanvasTexture {
   northBank(GROUND.x0, 1);
   northBank(GROUND.x1, -1);
   // Bank grain: fine sand and small stones, low contrast
-  speckle(GROUND.x0, -19, -19.8, GROUND.z1, 2600, 0.025, 0.07, [
+  speckle(GROUND.x0, -19, -19.8, GROUND.z1, 7000, 0.025, 0.07, [
     [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
   ], 0.16, 0.38);
-  speckle(22.3, -19, GROUND.x1, GROUND.z1, 2600, 0.025, 0.07, [
+  speckle(22.3, -19, GROUND.x1, GROUND.z1, 7000, 0.025, 0.07, [
     [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
   ], 0.16, 0.38);
-  speckle(GROUND.x0, 33.4, GROUND.x1, GROUND.z1, 2600, 0.025, 0.07, [
+  speckle(GROUND.x0, 33.4, GROUND.x1, GROUND.z1, 7000, 0.025, 0.07, [
     [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
   ], 0.16, 0.38);
   // Grain on the narrowed north bank strips, kept inside them.
@@ -1118,13 +1196,13 @@ function groundTexture(): THREE.CanvasTexture {
   // meadow gives way to shingle, so the shore transition reads
   // grass -> sand -> wet edge instead of one painted ramp.
   mottle(GROUND.x0, -19, -22.6, GROUND.z1, 130, 0.4, 1.3, [
-    [86, 88, 62, 0.3], [110, 112, 82, 0.24],
+    [96, 98, 74, 0.18], [116, 118, 90, 0.15],
   ]);
   mottle(24.8, -19, GROUND.x1, GROUND.z1, 130, 0.4, 1.3, [
-    [86, 88, 62, 0.3], [110, 112, 82, 0.24],
+    [96, 98, 74, 0.18], [116, 118, 90, 0.15],
   ]);
   mottle(GROUND.x0, 34.9, GROUND.x1, GROUND.z1, 130, 0.4, 1.3, [
-    [86, 88, 62, 0.3], [110, 112, 82, 0.24],
+    [96, 98, 74, 0.18], [116, 118, 90, 0.15],
   ]);
   strokes(-21.5, -18, -19.9, GROUND.z1 - 0.4, 1100, 0.1, 0.3, [
     [118, 140, 78, 1], [148, 156, 96, 1], [96, 122, 66, 1],
@@ -1135,6 +1213,40 @@ function groundTexture(): THREE.CanvasTexture {
   strokes(GROUND.x0 + 0.6, 33.3, GROUND.x1 - 0.6, 34.9, 1100, 0.1, 0.3, [
     [118, 140, 78, 1], [148, 156, 96, 1], [96, 122, 66, 1],
   ], 0.32);
+  // Irregular blotches along each shore (v0.7.5): grass tongues
+  // reaching into the sand, sand spilling back into the grass,
+  // and damp patches along the wet edge, all following the
+  // meander — so no band of the bank runs at one width or one
+  // tone for more than a few metres.
+  for (const [edge, outward, innerDist, a0, a1, horizontal, phase] of [
+    [GROUND.x0, -1, 4.7, -18.5, GROUND.z1 - 0.3, false, SHORE_PHASE.west],
+    [GROUND.x1, 1, 4.6, -18.5, GROUND.z1 - 0.3, false, SHORE_PHASE.east],
+    [GROUND.z1, 1, 3.4, GROUND.x0 + 0.4, GROUND.x1 - 0.4, true, SHORE_PHASE.south],
+  ] as const) {
+    for (let along = a0; along <= a1; along += 0.55) {
+      if (rand() < 0.22) continue;
+      const inner =
+        edge -
+        outward * (innerDist - shoreMeander(along, phase) * 0.62);
+      const kind = rand();
+      const coord =
+        kind < 0.45
+          ? inner + outward * (rand() - 0.35) * 1.7 // grass/sand mix at the boundary
+          : kind < 0.75
+            ? inner + outward * (0.9 + rand() * 1.9) // sand tone drift
+            : edge - outward * (0.25 + rand() * 1.0); // damp wet edge
+      const colors: readonly RGBA[] =
+        kind < 0.45
+          ? [[104, 132, 70, 0.15], [128, 148, 82, 0.13], [176, 162, 118, 0.14]]
+          : kind < 0.75
+            ? [[188, 172, 128, 0.13], [156, 146, 114, 0.13], [166, 152, 112, 0.12]]
+            : [[96, 98, 74, 0.17], [112, 114, 88, 0.15], [88, 92, 70, 0.16]];
+      const c = colors[Math.floor(rand() * colors.length)]!;
+      const r = 0.3 + rand() * 0.45;
+      if (horizontal) blob(along + (rand() - 0.5) * 0.5, coord, r, c);
+      else blob(coord, along + (rand() - 0.5) * 0.5, r, c);
+    }
+  }
   // Grass creeping into the north bank strips too, so the
   // feathered sand does not read as a painted ramp up the slope.
   strokes(GROUND.x0 + 0.5, GROUND.z0 + 1, GROUND.x0 + 2.4, -17.5, 650, 0.1, 0.3, [
@@ -1386,9 +1498,9 @@ function shallowTexture(): THREE.CanvasTexture {
   const g = canvas.getContext("2d") as CanvasRenderingContext2D;
   const rand = seededRandom(20261227);
   const grad = g.createLinearGradient(0, 0, w, 0);
-  grad.addColorStop(0, "rgba(148,134,100,0.62)");
-  grad.addColorStop(0.3, "rgba(138,146,112,0.55)");
-  grad.addColorStop(0.52, "rgba(126,168,162,0.5)");
+  grad.addColorStop(0, "rgba(168,156,122,0.2)");
+  grad.addColorStop(0.3, "rgba(158,162,130,0.32)");
+  grad.addColorStop(0.52, "rgba(132,172,166,0.42)");
   grad.addColorStop(0.72, "rgba(110,162,168,0.28)");
   grad.addColorStop(1, "rgba(110,162,168,0)");
   g.fillStyle = grad;
@@ -1398,8 +1510,8 @@ function shallowTexture(): THREE.CanvasTexture {
     const x = rand() * w * 0.75;
     const y = rand() * h;
     g.fillStyle = rand() < 0.5
-      ? `rgba(96,92,70,${0.05 + rand() * 0.12})`
-      : `rgba(196,206,180,${0.05 + rand() * 0.12})`;
+      ? `rgba(118,112,88,${0.03 + rand() * 0.07})`
+      : `rgba(204,212,188,${0.03 + rand() * 0.07})`;
     for (const oy of [-h, 0, h]) {
       g.beginPath();
       g.ellipse(x, y + oy, 3 + rand() * 14, 1.5 + rand() * 5, 0, 0, Math.PI * 2);
@@ -2491,10 +2603,13 @@ export function buildWorld(scene: THREE.Scene): World {
   // the foam band in the texture breaks along it. Purely
   // visual: the wading areas and colliders are untouched.
   {
-    const profile: readonly (readonly [number, number])[] = [
-      // [offset outward from the ground edge, y on flat ground]
-      [-1.15, 0.025], [-0.5, 0.025], [0, 0.032], [0.45, -0.17],
-      [0.9, -0.372], [1.8, -0.374], [3.0, -0.376],
+    // Offsets outward from the ground edge. Heights are taken
+    // from shoreSlopeY so the ribbon lies on the sloping bank
+    // instead of bridging it as a flat sheet whose straight
+    // inner edge and long triangles showed as a board end.
+    const profile: readonly number[] = [
+      -2.35, -1.95, -1.55, -1.15, -0.8, -0.45, -0.15, 0.15, 0.5,
+      0.9, 1.5, 2.3, 3.2,
     ];
     const positions: number[] = [];
     const uvs: number[] = [];
@@ -2505,13 +2620,11 @@ export function buildWorld(scene: THREE.Scene): World {
       edge: number, outward: number, along0: number, along1: number,
       horizontal: boolean, phase: number,
     ) => {
-      const steps = Math.max(8, Math.round((along1 - along0) / 1.1));
+      const steps = Math.max(8, Math.round((along1 - along0) / 0.4));
       const base = positions.length / 3;
       for (let i = 0; i <= steps; i++) {
         const along = along0 + (i / steps) * (along1 - along0);
-        const wobble =
-          Math.sin(along * 0.52 + phase) * 0.3 +
-          Math.sin(along * 1.63 + phase * 2.1) * 0.11;
+        const wobble = shoreMeander(along, phase);
         // Where the mountain slope meets the river the bank is
         // high. Lifting the whole profile with the slope dragged
         // the foam line up the hillside as a white squiggle, so
@@ -2523,15 +2636,49 @@ export function buildWorld(scene: THREE.Scene): World {
           : terrainHeight(edge, along);
         const steepT = Math.min(1, Math.max(0, (lift - 0.35) / 1.6));
         const steep = steepT * steepT * (3 - 2 * steepT);
-        const shade = 0.92 + rand() * 0.14;
-        profile.forEach(([off, y], j) => {
+        // Smooth shade drift, not per-segment random: random
+        // vertex shades faceted the ribbon into pointed brown
+        // triangles where it lies over the sand.
+        const shade =
+          0.97 +
+          Math.sin(along * 0.83 + phase) * 0.025 +
+          Math.sin(along * 2.9 + phase * 2) * 0.012;
+        profile.forEach((off, j) => {
           const t = j / (profile.length - 1);
-          const steepOff = [1.2, 1.45, 1.7, 2.0, 2.5, 3.2, 4.2][j]!;
-          const steepY = [-0.02, -0.08, -0.16, -0.3, -0.37, -0.374, -0.376][j]!;
+          const steepOff = 1.0 + (off + 2.35) * 0.62;
+          const steepY = -0.376 * (t * t * (3 - 2 * t));
           const offNow = off + (steepOff - off) * steep;
-          const coord = edge + outward * (offNow + wobble * (1 - t * 0.55) * (1 - steep * 0.6));
+          // Inland rows take the same meander falloff as the
+          // ground mesh vertices, so the ribbon lies on the
+          // displaced sand instead of crossing it — crossing
+          // showed as pointed brown patches where the ribbon
+          // dived under the ground chord.
+          const meanderFactor =
+            off < 0
+              ? (() => {
+                  const ft = Math.min(1, Math.max(0, 1 + off / 3.1));
+                  return ft * ft * (3 - 2 * ft);
+                })()
+              : Math.max(0.45, 1 - off * 0.17);
+          const coord =
+            edge +
+            outward *
+              (offNow + wobble * meanderFactor * (1 - steep * 0.6));
+          // On the flat bank the ribbon follows the ground's own
+          // slope down to the water, a centimetre proud of it,
+          // then settles onto the water surface.
+          const flatY =
+            off < 0
+              ? shoreSlopeY(-off, along, phase) + 0.015
+              : shoreSlopeY(0, along, phase) +
+                (-0.376 - shoreSlopeY(0, along, phase)) *
+                  Math.min(1, off / 0.9);
           const yy =
-            (y + lift * Math.pow(1 - t, 1.6)) * (1 - steep) + steepY * steep;
+            (flatY + lift * Math.pow(1 - t, 1.6)) * (1 - steep) +
+            steepY * steep +
+            // The wet-sand rows ride the bank lip's undulation;
+            // the water rows stay level.
+            shoreBump(along, phase) * Math.pow(1 - t, 2) * (1 - steep);
           if (horizontal) positions.push(along, yy, coord);
           else positions.push(coord, yy, along);
           uvs.push(t, along / 3.2);
@@ -2546,9 +2693,9 @@ export function buildWorld(scene: THREE.Scene): World {
         }
       }
     };
-    addShore(GROUND.x0, -1, GROUND.z0 + 0.2, GROUND.z1, false, 0.7);
-    addShore(GROUND.x1, 1, GROUND.z0 + 0.2, GROUND.z1, false, 2.9);
-    addShore(GROUND.z1, 1, GROUND.x0, GROUND.x1, true, 5.1);
+    addShore(GROUND.x0, -1, GROUND.z0 + 0.2, GROUND.z1, false, SHORE_PHASE.west);
+    addShore(GROUND.x1, 1, GROUND.z0 + 0.2, GROUND.z1, false, SHORE_PHASE.east);
+    addShore(GROUND.z1, 1, GROUND.x0, GROUND.x1, true, SHORE_PHASE.south);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
@@ -2575,6 +2722,7 @@ export function buildWorld(scene: THREE.Scene): World {
   const groundMat = new THREE.MeshStandardMaterial({
     map: groundTexture(),
     roughness: 1,
+    vertexColors: true,
   });
   const groundW = GROUND.x1 - GROUND.x0;
   const groundH = GROUND.z1 - GROUND.z0;
@@ -2584,14 +2732,82 @@ export function buildWorld(scene: THREE.Scene): World {
   // climbing the mountain slope to the north (terrainHeight). Plane
   // local (x, y) maps to world (cx + x, cz - y) once rotated flat,
   // and the local z becomes the height.
-  const groundGeo = new THREE.PlaneGeometry(groundW, groundH, 56, 80);
+  const groundGeo = new THREE.PlaneGeometry(groundW, groundH, 110, 160);
   {
     const pos = groundGeo.getAttribute("position") as THREE.BufferAttribute;
+    const fall = (d: number) => {
+      const t = Math.min(1, Math.max(0, 1 - d / 3.1));
+      return t * t * (3 - 2 * t);
+    };
+    const groundColors = new Float32Array(pos.count * 3);
     for (let i = 0; i < pos.count; i++) {
       const wx = groundCx + pos.getX(i);
       const wz = groundCz - pos.getY(i);
-      pos.setZ(i, terrainHeight(wx, wz));
+      // The mesh edge itself follows the shore meander (v0.7.5),
+      // easing back to the rect a few metres inland — still
+      // outside the playable bank, so nothing that walks, sits
+      // or is caught moves; only the painted bank (whose UVs
+      // ride the vertices) and the waterline wander.
+      let dx = 0;
+      let dz = 0;
+      let bump = 0;
+      const dWest = wx - GROUND.x0;
+      const dEast = GROUND.x1 - wx;
+      const dSouth = GROUND.z1 - wz;
+      if (dWest < 3.1) {
+        dx -= shoreMeander(wz, SHORE_PHASE.west) * fall(dWest);
+        bump += shoreBump(wz, SHORE_PHASE.west) * fall(dWest * 2.2);
+      }
+      if (dEast < 3.1) {
+        dx += shoreMeander(wz, SHORE_PHASE.east) * fall(dEast);
+        bump += shoreBump(wz, SHORE_PHASE.east) * fall(dEast * 2.2);
+      }
+      if (dSouth < 3.1) {
+        dz += shoreMeander(wx, SHORE_PHASE.south) * fall(dSouth);
+        bump += shoreBump(wx, SHORE_PHASE.south) * fall(dSouth * 2.2);
+      }
+      const h = terrainHeight(wx, wz);
+      // Lip undulation and the shore slope only on the flat
+      // banks; up the mountain slope the terrain already has
+      // relief and the skirt carries the bank face.
+      const flatFade = Math.min(1, Math.max(0, 1 - h / 1.2));
+      bump *= flatFade;
+      // Cross-section: ease down to the water over the last
+      // 2.3m (shoreSlopeY), taking the deepest of the three
+      // shores at the corners. The vertex colour darkens and
+      // greys toward the waterline with along-shore variation,
+      // so the wet band is a gradient in the mesh itself, not
+      // a painted stripe ending in a black rim.
+      let slopeY = 0;
+      let wet = 0;
+      let toneVar = 1;
+      const shores: readonly (readonly [number, number, number])[] = [
+        [dWest, wz, SHORE_PHASE.west],
+        [dEast, wz, SHORE_PHASE.east],
+        [dSouth, wx, SHORE_PHASE.south],
+      ];
+      for (const [d, along, phase] of shores) {
+        if (d >= 5) continue;
+        slopeY = Math.min(slopeY, shoreSlopeY(d, along, phase));
+        const w = Math.min(1, Math.max(0, 1 - d / 2.3));
+        if (w > wet) {
+          wet = w;
+          toneVar =
+            0.985 +
+            Math.sin(along * 1.37 + phase * 2.1) * 0.012 +
+            Math.sin(along * 3.9 + phase) * 0.006;
+        }
+      }
+      const wetSmooth = wet * wet * (3 - 2 * wet) * flatFade;
+      const shade = (1 - wetSmooth * 0.1) * (wet > 0 ? toneVar : 1);
+      groundColors[i * 3] = shade;
+      groundColors[i * 3 + 1] = shade * (1 - wetSmooth * 0.02);
+      groundColors[i * 3 + 2] = shade * (1 - wetSmooth * 0.1);
+      pos.setX(i, wx + dx - groundCx);
+      pos.setY(i, groundCz - (wz + dz));
+      pos.setZ(i, h + bump + slopeY * flatFade);
     }
+    groundGeo.setAttribute("color", new THREE.BufferAttribute(groundColors, 3));
     groundGeo.computeVertexNormals();
   }
   const ground = new THREE.Mesh(groundGeo, groundMat);
@@ -2676,86 +2892,119 @@ export function buildWorld(scene: THREE.Scene): World {
   });
   const skirtTop = new THREE.Color("#8a7c56");
   const skirtMid = new THREE.Color("#6d6248");
-  const skirtWet = new THREE.Color("#454434");
+  const skirtWet = new THREE.Color("#5b5844");
   // Where the skirt climbs the mountain slope its lip is forest
   // floor, not sand: the upper rows green over with height.
   const skirtForest = new THREE.Color("#55603c");
   const skirtEarth = new THREE.Color("#5d5a40");
-  const addEdgeRibbon = (edgeX: number, outward: number) => {
-    const steps = 72;
+  // Five rows down the bank face (v0.7.5): sandy grass at the
+  // lip, dry sand, earth, damp earth, dark wet earth below the
+  // waterline. The lip follows the shared shore meander and its
+  // height undulation exactly, so skirt, ground edge, painted
+  // bank and shallow ribbon all wander as one shoreline; the
+  // lower rows keep part of the meander and add their own
+  // wander, the face bulges unevenly, and its width and tone
+  // drift along the shore — no ruled slope, no flat board.
+  const skirtRowDrop = [0, 0.22, 0.48, 0.76, 1] as const;
+  const skirtRowOff = [0, 0.3, 0.58, 0.84, 1.06] as const;
+  const addShoreSkirt = (
+    edge: number, outward: number, along0: number, along1: number,
+    horizontal: boolean, phase: number, seed: number,
+  ) => {
+    const steps = Math.max(16, Math.round((along1 - along0) / 0.45));
+    const cols = skirtRowDrop.length;
     const verts: number[] = [];
-    const cols: number[] = [];
+    const colsArr: number[] = [];
     const idx: number[] = [];
-    const rand = seededRandom(edgeX < 0 ? 20261229 : 20261230);
+    const rand = seededRandom(seed);
     const c = new THREE.Color();
+    const lipTone = new THREE.Color("#97865e");
+    const dampTone = new THREE.Color("#6a6450");
     for (let i = 0; i <= steps; i++) {
-      const z = GROUND.z0 + (i / steps) * groundH;
-      const topY = terrainHeight(edgeX, z) + 0.02;
-      // Three rows: lip, mid-slope, below the waterline. The
-      // mid row bulges a touch and wanders, breaking the ruled
-      // straight slope. Where the ground climbs the mountain
-      // the skirt widens with the height, so the slope side
-      // falls to the river as a bank face instead of a near-
-      // vertical wall the full height of the hill.
-      const wobble = Math.sin(z * 0.52 + (edgeX < 0 ? 0.7 : 2.9)) * 0.18;
-      const bottomOff = 1.05 + Math.min(Math.max(topY, 0), 4.5) * 0.32;
-      const high = Math.min(1, Math.max(0, topY / 3));
-      const lip = skirtTop.clone().lerp(skirtForest, high);
-      const mid = skirtMid.clone().lerp(skirtEarth, high);
-      const rows: readonly (readonly [number, number, THREE.Color])[] = [
-        [0, topY, lip],
-        [bottomOff * 0.52 + wobble, (topY - 0.45) / 2 - 0.04, mid],
-        [bottomOff, -0.48, skirtWet],
+      const along = along0 + (i / steps) * (along1 - along0);
+      const baseY = horizontal ? 0 : terrainHeight(edge, along);
+      const flatFade = Math.min(1, Math.max(0, 1 - baseY / 1.2));
+      // The lip sits a centimetre under the ground edge, which
+      // now slopes down to near the waterline on the flat
+      // banks, so no dark rim or step shows at the join.
+      const lipY =
+        baseY +
+        (shoreSlopeY(0, along, phase) + shoreBump(along, phase)) * flatFade -
+        0.01;
+      // Where the ground climbs the mountain the skirt widens
+      // with the height, so the slope side falls to the river
+      // as a bank face instead of a near-vertical wall; the
+      // width also breathes along the flat shore.
+      const bottomOff =
+        (1.35 + Math.min(Math.max(baseY, 0), 4.5) * 0.32) *
+        (1 +
+          Math.sin(along * 0.43 + phase) * 0.16 +
+          Math.sin(along * 1.47 + phase * 2) * 0.07);
+      const high = Math.min(1, Math.max(0, baseY / 3));
+      const meander = shoreMeander(along, phase);
+      const tones = [
+        lipTone.clone().lerp(skirtForest, high),
+        skirtTop.clone().lerp(skirtForest, high * 0.75),
+        skirtMid.clone().lerp(skirtEarth, high * 0.6),
+        dampTone.clone().lerp(skirtEarth, high * 0.35),
+        skirtWet.clone(),
       ];
-      const shade = 0.9 + rand() * 0.18;
-      for (const [off, y, tone] of rows) {
-        verts.push(edgeX + outward * off, y, z);
-        c.copy(tone).multiplyScalar(shade);
-        cols.push(c.r, c.g, c.b);
+      for (let j = 0; j < cols; j++) {
+        const t = skirtRowDrop[j]!;
+        // The upper rows tuck a little inland under the
+        // sloping ground edge: where the meander curves, the
+        // ground mesh's straight chords would otherwise let
+        // skirt triangles poke through the sand as pointed
+        // brown patches.
+        const off =
+          meander * (1 - t * 0.5) -
+          (1 - t) * 0.22 +
+          bottomOff * skirtRowOff[j]! +
+          (j === 0
+            ? 0
+            : Math.sin(along * 1.83 + phase * 1.3 + j * 1.9) * 0.09 * t);
+        const y =
+          lipY +
+          (-0.6 - lipY) * t +
+          (j === 0 || j === cols - 1
+            ? 0
+            : Math.sin(along * 2.7 + phase + j * 2.1) * 0.025);
+        const coord = edge + outward * off;
+        if (horizontal) verts.push(along, y, coord);
+        else verts.push(coord, y, along);
+        let shade =
+          0.94 +
+          Math.sin(along * 2.35 + phase + j * 1.63) * 0.07 +
+          rand() * 0.04;
+        // Occasional darker damp patches on the lower face.
+        if (j >= 2 && Math.sin(along * 0.71 + phase * 3 + j) > 0.72) {
+          shade *= 0.88;
+        }
+        c.copy(tones[j]!).multiplyScalar(shade);
+        colsArr.push(c.r, c.g, c.b);
       }
       if (i < steps) {
-        const a = i * 3;
-        idx.push(
-          a, a + 3, a + 1, a + 1, a + 3, a + 4,
-          a + 1, a + 4, a + 2, a + 2, a + 4, a + 5,
-        );
+        const a = i * cols;
+        for (let j = 0; j < cols - 1; j++) {
+          idx.push(
+            a + j, a + cols + j, a + j + 1,
+            a + j + 1, a + cols + j, a + cols + j + 1,
+          );
+        }
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(verts, 3));
-    geo.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+    geo.setAttribute("color", new THREE.Float32BufferAttribute(colsArr, 3));
     geo.setIndex(idx);
     geo.computeVertexNormals();
     const skirt = new THREE.Mesh(geo, skirtMat);
     skirt.receiveShadow = true;
     group.add(skirt);
   };
-  addEdgeRibbon(GROUND.x0, -1);
-  addEdgeRibbon(GROUND.x1, 1);
-  const southSkirtGeo = new THREE.PlaneGeometry(groundW + 1, 1.1, 48, 2);
-  {
-    const pos = southSkirtGeo.getAttribute("position") as THREE.BufferAttribute;
-    const cols = new Float32Array(pos.count * 3);
-    const c = new THREE.Color();
-    const rand = seededRandom(20261231);
-    const shades: number[] = [];
-    for (let i = 0; i < pos.count; i++) {
-      const t = (pos.getY(i) / 1.1) + 0.5; // 1 = lip, 0 = waterline
-      const col = Math.round(((pos.getX(i) / (groundW + 1)) + 0.5) * 48);
-      shades[col] ??= 0.9 + rand() * 0.18;
-      c.copy(skirtWet).lerp(skirtTop, Math.pow(t, 1.4));
-      c.multiplyScalar(shades[col] as number);
-      cols[i * 3] = c.r;
-      cols[i * 3 + 1] = c.g;
-      cols[i * 3 + 2] = c.b;
-    }
-    southSkirtGeo.setAttribute("color", new THREE.BufferAttribute(cols, 3));
-  }
-  const southSkirt = new THREE.Mesh(southSkirtGeo, skirtMat);
-  southSkirt.receiveShadow = true;
-  southSkirt.position.set(1.2, -0.19, GROUND.z1 + 0.22);
-  southSkirt.rotation.set(-Math.PI / 2 + 0.62, 0, 0, "YXZ");
-  group.add(southSkirt);
+  addShoreSkirt(GROUND.x0, -1, GROUND.z0, GROUND.z1, false, SHORE_PHASE.west, 20261229);
+  addShoreSkirt(GROUND.x1, 1, GROUND.z0, GROUND.z1, false, SHORE_PHASE.east, 20261230);
+  addShoreSkirt(GROUND.z1, 1, GROUND.x0, GROUND.x1, true, SHORE_PHASE.south, 20261231);
 
   // Distant hills ring so the horizon never shows a void
   const hillMat = new THREE.MeshStandardMaterial({ color: "#46603a", roughness: 1, flatShading: true });
@@ -3186,9 +3435,9 @@ export function buildWorld(scene: THREE.Scene): World {
   {
     const profile: readonly (readonly [number, number, string])[] = [
       // [offset landward from the waterline, y, colour]
-      [-1.2, -0.44, "#5d5c48"],
-      [-0.2, -0.34, "#8d8266"],
-      [0.7, -0.18, "#a29472"],
+      [-1.2, -0.44, "#6e6a54"],
+      [-0.2, -0.34, "#9a8e6e"],
+      [0.7, -0.18, "#b0a07c"],
       [1.8, -0.05, "#7d8a58"],
       [3.6, 0.1, "#5d7a42"],
       [7.5, 0.3, "#4f6c3a"],
@@ -3207,9 +3456,7 @@ export function buildWorld(scene: THREE.Scene): World {
       const base = positions.length / 3;
       for (let i = 0; i <= steps; i++) {
         const along = along0 + (i / steps) * (along1 - along0);
-        const wobble =
-          Math.sin(along * 0.44 + phase) * 0.42 +
-          Math.sin(along * 1.31 + phase * 1.7) * 0.16;
+        const wobble = shoreMeander(along, phase) * 1.15;
         const shade = 0.9 + rand() * 0.18;
         // West/east strips sink under the water toward their
         // north end, so the river widens into the mountain
@@ -3223,11 +3470,16 @@ export function buildWorld(scene: THREE.Scene): World {
           const fade = Math.max(0, 1 - j / 3);
           const coord = edge + landward * (off + wobble * fade);
           const yy =
-            y + Math.sin(along * 0.23 + phase + j) * 0.035 * (j / profile.length)
+            y +
+            Math.sin(along * 0.23 + phase + j) * 0.07 * (j / profile.length) +
+            Math.sin(along * 1.13 + phase * 2 + j * 1.7) * 0.03 * (j / profile.length)
             - sink * (y + 0.55);
           if (horizontal) positions.push(along, yy, coord);
           else positions.push(coord, yy, along);
-          c.set(tone).multiplyScalar(shade * (0.96 + rand() * 0.08));
+          c.set(tone).multiplyScalar(
+            shade *
+              (0.94 + rand() * 0.08 + Math.sin(along * 0.9 + phase + j * 1.4) * 0.05),
+          );
           colors.push(c.r, c.g, c.b);
         });
       }
@@ -6236,8 +6488,13 @@ const windowMat = new THREE.MeshStandardMaterial({
       timber(0.42, 1.7, 0.06, shelfX, 0.85, HOUSE.zukan.z + dz, "y", 21.6 + dz);
     }
     timber(0.46, 0.07, 1.98, shelfX, 1.71, HOUSE.zukan.z, "z", 22.2);
-    timber(0.42, 0.1, 1.9, shelfX, 0.05, HOUSE.zukan.z, "z", 22.7);
-    for (const sy of [0.645, 1.165]) {
+    // The house foundation is a solid plinth whose top is at
+    // y=0.38, so the bottom shelf board sits just above it
+    // (surface y=0.44) instead of at floor level — books on a
+    // floor-level shelf were buried in the foundation with
+    // only their tops showing (2026-12-24 player screenshot).
+    timber(0.4, 0.05, 1.82, shelfX + 0.01, 0.415, HOUSE.zukan.z, "z", 22.7);
+    for (const sy of [0.88, 1.28]) {
       timber(0.38, 0.05, 1.78, shelfX + 0.01, sy - 0.025, HOUSE.zukan.z, "z", 23.1 + sy);
     }
     const shelfFrame = new THREE.Mesh(mergeParts(parts), vcMat);
@@ -6246,12 +6503,12 @@ const windowMat = new THREE.MeshStandardMaterial({
     interior.add(shelfFrame);
   }
   const bookColors = ["#a84a3a", "#3a6a8a", "#5d8a4a", "#c8a44a", "#7a4a7a", "#4a7a72"];
-  const shelfSurfaces = [0.1, 0.645, 1.165];
+  const shelfSurfaces = [0.44, 0.88, 1.28];
   shelfSurfaces.forEach((sy, shelf) => {
     let z = HOUSE.zukan.z - 0.86;
     for (let i = 0; z < HOUSE.zukan.z + 0.78; i++) {
       const bw = 0.11 + ((i * 29 + shelf * 7) % 5) * 0.018;
-      const bh = 0.36 + ((i * 37 + shelf * 13) % 6) * 0.016;
+      const bh = 0.29 + ((i * 37 + shelf * 13) % 6) * 0.01;
       const book = addBox(
         interior, 0.26, bh, bw,
         shelfX - 0.02, sy + bh / 2, z + bw / 2,
@@ -6992,7 +7249,7 @@ const windowMat = new THREE.MeshStandardMaterial({
   // sit 2-5cm proud, no colliders, and the ground insects that
   // live there （イボバッタ) pick their way between them.
   {
-    const pebbleCount = 640;
+    const pebbleCount = 980;
     const pebbles = new THREE.InstancedMesh(
       rockGeometry(7.3, 1, 0),
       new THREE.MeshStandardMaterial({
@@ -7006,23 +7263,33 @@ const windowMat = new THREE.MeshStandardMaterial({
     const pebbleTones = [0x9a917c, 0xafa284, 0xc2b69c, 0x948b78, 0xd0c4aa, 0xa3967e];
     for (let i = 0; i < pebbleCount; i++) {
       let pxPos: number, pzPos: number;
+      // Shore-slope drop under bank pebbles, so they sit on the
+      // sloping sand instead of floating over it (v0.7.5).
+      let slopeDrop = 0;
       if (i < 430) {
         // Bare gravel south of the house, thinning toward the
         // short-grass edge so the transition stays gradual.
         pxPos = 13.9 + pebbleRand() * 9.1;
         pzPos = 30.9 + Math.pow(pebbleRand(), 0.72) * 3.0;
-      } else if (i < 510) {
-        pxPos = -21.6 + pebbleRand() * 1.5;
+      } else if (i < 650) {
+        pxPos = -22.3 + pebbleRand() * 1.9;
         pzPos = -18 + pebbleRand() * 50;
-      } else if (i < 580) {
-        pxPos = 22.6 + pebbleRand() * 1.5;
+        slopeDrop = shoreSlopeY(pxPos - GROUND.x0, pzPos, SHORE_PHASE.west);
+      } else if (i < 840) {
+        pxPos = 22.6 + pebbleRand() * 2.3;
         pzPos = -18 + pebbleRand() * 50;
+        slopeDrop = shoreSlopeY(GROUND.x1 - pxPos, pzPos, SHORE_PHASE.east);
       } else {
         pxPos = -19 + pebbleRand() * 32;
-        pzPos = 33.3 + pebbleRand() * 1.1;
+        pzPos = 33.3 + pebbleRand() * 2.0;
+        slopeDrop = shoreSlopeY(GROUND.z1 - pzPos, pxPos, SHORE_PHASE.south);
       }
       const r = 0.032 + pebbleRand() * 0.062;
-      dummy.position.set(pxPos, terrainHeight(pxPos, pzPos) + r * 0.32, pzPos);
+      dummy.position.set(
+        pxPos,
+        terrainHeight(pxPos, pzPos) + slopeDrop + r * 0.32,
+        pzPos,
+      );
       dummy.rotation.set(
         pebbleRand() * 0.6, pebbleRand() * Math.PI * 2, pebbleRand() * 0.6,
       );
@@ -7303,21 +7570,25 @@ const windowMat = new THREE.MeshStandardMaterial({
     reedMat.customProgramCacheKey = () => "reed-wind-sway";
 
     // Shore lines the clumps root along: [fixed coord, along0,
-    // along1, horizontal]. Near shore first, then far shore.
-    const shores: readonly (readonly [number, number, number, boolean])[] = [
+    // along1, horizontal, meander phase, outward sign]. Near
+    // shore first, then far shore. The fixed coord is offset by
+    // the shared shore meander when placing, so reed beds and
+    // shore rocks track the wandering waterline instead of
+    // lining up along the rect (v0.7.5).
+    const shores: readonly (readonly [number, number, number, boolean, number, number])[] = [
       // Near-shore reeds stop where the bank starts climbing
       // the mountain slope; further north they would root
       // inside the skirt face.
-      [GROUND.x0 - 0.15, -16.5, 36.4, false],
-      [GROUND.x1 + 0.15, -16.5, 36.4, false],
-      [GROUND.z1 + 0.15, -23.8, 26.2, true],
-      [-29.9, -26, 40, false],
-      [31.9, -26, 40, false],
-      [41.9, -34, 40, true],
+      [GROUND.x0 - 0.15, -16.5, 36.4, false, SHORE_PHASE.west, -1],
+      [GROUND.x1 + 0.15, -16.5, 36.4, false, SHORE_PHASE.east, 1],
+      [GROUND.z1 + 0.15, -23.8, 26.2, true, SHORE_PHASE.south, 1],
+      [-29.9, -26, 40, false, 1.3, -1],
+      [31.9, -26, 40, false, 4.2, 1],
+      [41.9, -34, 40, true, 2.6, 1],
     ];
     interface ReedSpot { x: number; z: number; s: number; rot: number }
     const spots: ReedSpot[] = [];
-    shores.forEach(([edge, a0, a1, horizontal], si) => {
+    shores.forEach(([edge, a0, a1, horizontal, shorePhase, outward], si) => {
       // Patchiness: clumps only where a slow noise band is high,
       // so reed beds alternate with open shingle.
       const phase = si * 2.37;
@@ -7329,7 +7600,9 @@ const windowMat = new THREE.MeshStandardMaterial({
         const density = Math.min(1, (band - 0.25) / 0.9);
         if (rand() > 0.35 + density * 0.6) continue;
         const jitter = (rand() - 0.5) * 0.9;
-        const off = (rand() - 0.5) * 1.15;
+        const off =
+          outward * shoreMeander(along, shorePhase) * (si < 3 ? 1 : 1.15) +
+          (rand() - 0.5) * 1.15;
         spots.push({
           x: horizontal ? along + jitter : edge + off,
           z: horizontal ? edge + off : along + jitter,
@@ -7397,11 +7670,13 @@ const windowMat = new THREE.MeshStandardMaterial({
     );
     const rockTones = [0x8a8578, 0x97907e, 0x7c7668, 0xa39a86, 0x6f6a5e];
     for (let i = 0; i < rockCount; i++) {
-      const [edge, a0, a1, horizontal] =
-        shores[Math.floor(rand() * shores.length)] as
-          (typeof shores)[number];
+      const shoreIndex = Math.floor(rand() * shores.length);
+      const [edge, a0, a1, horizontal, shorePhase, outward] =
+        shores[shoreIndex] as (typeof shores)[number];
       const along = a0 + rand() * (a1 - a0);
-      const off = (rand() - 0.5) * 1.7;
+      const off =
+        outward * shoreMeander(along, shorePhase) * (shoreIndex < 3 ? 1 : 1.15) +
+        (rand() - 0.5) * 1.7;
       const r = 0.14 + Math.pow(rand(), 1.6) * 0.42;
       dummy.position.set(
         horizontal ? along : edge + off,

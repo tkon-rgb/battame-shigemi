@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.7.4";
+const APP_VERSION = "0.7.5";
 
 
 /**
