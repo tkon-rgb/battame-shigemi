@@ -34,7 +34,54 @@ export const MAP_HALF = 30;
  * (GROUND), water fills the west/south/east, and the mountain keeps
  * rising behind the tree line as forested backdrop.
  */
-export const PLAY = { x0: -21.6, x1: 24.0, z0: -33.5, z1: 34.0 };
+export const PLAY = { x0: -21.6, x1: 48.0, z0: -33.5, z1: 34.0 };
+
+/**
+ * v0.8.0 map expansion: the satoyama grew eastward (playable
+ * width 45.6m -> 69.6m, area ~1.53x) and the east river is gone
+ * — the river now wraps only the west and south, while the east
+ * continues as meadow, a second crop field, short grass and
+ * forest, closing with a tree line past PLAY.x1. Insect counts
+ * are unchanged, so density drops; anchors and perch surfaces
+ * spread into the new ground. The main path bends in a gentle
+ * S instead of running ruler-straight, and a second dirt path
+ * branches east from the gate path, curving north between the
+ * two crop fields into the forest edge.
+ */
+export function mainPathX(z: number): number {
+  return Math.sin(z * 0.16 + 0.5) * 0.9;
+}
+export const EAST_PATH: readonly (readonly [number, number])[] = [
+  [19.5, 26.6], [26, 26.2], [31.5, 23.5], [34, 19], [32.5, 13],
+  [30.8, 6], [31.8, -1], [30.6, -8], [32.2, -14.5], [35, -19.5], [37.5, -24],
+];
+function distToPolyline(
+  pts: readonly (readonly [number, number])[], x: number, z: number,
+): number {
+  let best = Infinity;
+  for (let i = 0; i < pts.length - 1; i++) {
+    const [ax, az] = pts[i]!;
+    const [bx, bz] = pts[i + 1]!;
+    const dx = bx - ax, dz = bz - az;
+    const t = Math.min(1, Math.max(0,
+      ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)));
+    best = Math.min(best, Math.hypot(x - (ax + dx * t), z - (az + dz * t)));
+  }
+  return best;
+}
+export function distToEastPath(x: number, z: number): number {
+  return distToPolyline(EAST_PATH, x, z);
+}
+/** Forest-edge path closing the loop: main path -> east path
+ *  along the foot of the slope, so the satoyama can be walked
+ *  in a circuit (house -> east -> forest edge -> main path). */
+export const FOREST_PATH: readonly (readonly [number, number])[] = [
+  [mainPathX(-15), -15], [8, -14.2], [16, -15.2], [24, -14.4],
+  [30, -15.5], [32.2, -14.5],
+];
+export function distToForestPath(x: number, z: number): number {
+  return distToPolyline(FOREST_PATH, x, z);
+}
 
 /**
  * The house (v0.6.0): south-facing front door, walkable interior
@@ -87,8 +134,7 @@ export const WET_AREAS: { x0: number; x1: number; z0: number; z1: number }[] = [
   { x0: -19.0, x1: -13.4, z0: 26.9, z1: 32.1 }, // paddy plot west
   { x0: -12.6, x1: -7.0, z0: 26.9, z1: 32.1 }, // paddy plot east
   { x0: -22.5, x1: -19.35, z0: -36, z1: 36.6 }, // west shallows
-  { x0: 23.35, x1: 25.5, z0: -36, z1: 36.6 }, // east shallows
-  { x0: -22.5, x1: 25.5, z0: 33.35, z1: 36.6 }, // south shallows
+  { x0: -22.5, x1: 51, z0: 33.35, z1: 36.6 }, // south shallows
 ];
 
 export function isWetArea(x: number, z: number): boolean {
@@ -114,12 +160,12 @@ export function isWetHabitat(zone: HabitatZone, x: number, z: number): boolean {
   if (zone === "waterside") {
     return (
       (x >= -21.6 && x <= -18.4 && z >= -13 && z <= 17) || // west bank
-      (x >= -17 && x <= 11 && z >= 32.4 && z <= 34) // south bank
+      (x >= -17 && x <= 44 && z >= 32.4 && z <= 34) // south bank
     );
   }
   return false;
 }
-const GROUND = { x0: -24.2, x1: 26.6, z0: -35.8, z1: 36.6 };
+const GROUND = { x0: -24.2, x1: 50.5, z0: -35.8, z1: 36.6 };
 
 /**
  * The shoreline's meander (v0.7.5): how far the waterline sits
@@ -220,7 +266,9 @@ function mountainHeight(x: number, z: number): number {
   // floating plateau edge over the far bank (NW/NE corners).
   // The taper starts just outside the ground rect, so the seam
   // along the ground's north edge still matches terrainHeight.
-  const beyond = Math.max(GROUND.x0 - x, x - GROUND.x1, 0);
+  // Only the west side tapers into the river valley; east of
+  // the ground (v0.8.0) the forest simply continues.
+  const beyond = Math.max(GROUND.x0 - x, 0);
   const t = Math.min(1, beyond / 4.2);
   const side = t * t * (3 - 2 * t);
   // Past full taper the plane sinks below the waterline, so no
@@ -240,6 +288,12 @@ export const TREE_SPOTS: { x: number; z: number; scale: number }[] = [
   { x: 22.5, z: 12.5, scale: 1.0 },
   { x: 14.5, z: 24.5, scale: 0.9 },
   { x: -13, z: -16.5, scale: 0.95 },
+  // East expansion (v0.8.0): forest edge, meadow and short grass.
+  { x: 32, z: -20.5, scale: 1.05 },
+  { x: 42.5, z: -21, scale: 1.1 },
+  { x: 27.5, z: -6, scale: 0.95 },
+  { x: 45.5, z: 14.5, scale: 1.0 },
+  { x: 37, z: 20.5, scale: 0.9 },
 ];
 
 /**
@@ -260,6 +314,11 @@ export const FLIP_STONE_SPOTS: { x: number; z: number }[] = [
   { x: -14, z: -4 },
   { x: 12.3, z: -8 },
   { x: -4, z: -18.5 },
+  // East expansion stones, beside the east path and meadow.
+  { x: 28.6, z: 9 },
+  { x: 34.2, z: -3 },
+  { x: 40, z: 17.5 },
+  { x: 29.5, z: -16 },
 ];
 
 /**
@@ -396,12 +455,12 @@ function treeSurfaceAnchor(
  * to scattered trees, アブラゼミ anywhere. Indices into TREE_SPOTS.
  */
 const CICADA_TREES: Partial<Record<SpeciesId, number[]>> = {
-  aburazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
-  minmin: [0, 1, 2, 3, 9, 5],
-  higurashi: [0, 1, 2, 3, 4, 9],
-  tsukutsuku: [5, 6, 7, 8, 3, 4],
-  niinii: [7, 8, 6, 5, 2],
-  kumazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  aburazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+  minmin: [0, 1, 2, 3, 9, 5, 10, 11],
+  higurashi: [0, 1, 2, 3, 4, 9, 10, 11],
+  tsukutsuku: [5, 6, 7, 8, 3, 4, 10, 11, 12, 13],
+  niinii: [7, 8, 6, 5, 2, 12, 13, 14],
+  kumazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
 };
 
 /**
@@ -459,6 +518,14 @@ const CICADA_GROVES: {
     name: "東の木立",
     trees: [6],
     affinity: { tsukutsuku: 2.6, niinii: 2.0, kumazemi: 1.1, aburazemi: 0.7 },
+  },
+  {
+    name: "東の林",
+    trees: [10, 11, 12, 13, 14],
+    affinity: {
+      tsukutsuku: 2.8, kumazemi: 2.2, niinii: 1.6,
+      minmin: 1.2, higurashi: 1.0, aburazemi: 0.5,
+    },
   },
   {
     name: "南東の庭木",
@@ -540,14 +607,19 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
     z,
   });
   switch (zone) {
-    case "grass":
+    case "grass": {
       // Low in the grass tufts, not at the nominal perch height.
-      return at(rnd(-20, -6), 0.05, rnd(-13, 18));
+      // West field, plus the east meadow / east grass (v0.8.0).
+      const r = Math.random();
+      if (r < 0.5) return at(rnd(-20, -6), 0.05, rnd(-13, 18));
+      if (r < 0.8) return at(rnd(24.5, 33), 0.05, rnd(-12, 22));
+      return at(rnd(34, 46.5), 0.05, rnd(13, 23.5));
+    }
     case "waterside":
       // Damp grass along the west and south banks.
       return Math.random() < 0.65
         ? at(rnd(-21.2, -18.6), 0.05, rnd(-12, 16))
-        : at(rnd(-16, 10), 0.05, rnd(32.6, 33.6));
+        : at(rnd(-16, 42), 0.05, rnd(32.6, 33.6));
     case "thicket": {
       const s = pickSurface("thicket");
       if (s)
@@ -556,7 +628,7 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
           perch + terrainHeight(s.cx, s.cz),
           Math.random() * Math.PI * 2,
         );
-      return at(rnd(-20, -12), perch, rnd(-24, -15));
+      return at(rnd(-20, 44), perch, rnd(-24, -15));
     }
     case "hedge":
       return hedgeAnchor(perch) ?? at(7.8, perch, rnd(-11, 11));
@@ -567,15 +639,23 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
         return hedgeAnchor(perch) ?? at(7.8, perch, rnd(-11, 11));
       }
       return gardenAnchor(perch) ?? hedgeAnchor(perch) ?? at(13.5, perch, 15);
-    case "shade":
+    case "shade": {
       // Forest floor on the mountain slope, or the garden shade.
-      return Math.random() < 0.65
-        ? at(rnd(-9, 22), 0.02, rnd(-25, -19.5))
-        : at(rnd(14, 23), 0.02, rnd(12.5, 15));
-    case "ground":
-      return Math.random() < 0.55
-        ? at((Math.random() < 0.5 ? -1 : 1) * rnd(2.0, 3.2), 0.02, rnd(-17, 24))
-        : at(rnd(12, 23), 0.02, rnd(17, 24));
+      const r = Math.random();
+      if (r < 0.65) return at(rnd(-9, 46), 0.02, rnd(-25, -19.5));
+      if (r < 0.85) return at(rnd(14, 23), 0.02, rnd(12.5, 15));
+      return at(rnd(34, 46), 0.02, rnd(13, 22));
+    }
+    case "ground": {
+      const r = Math.random();
+      if (r < 0.4)
+        return at((Math.random() < 0.5 ? -1 : 1) * rnd(2.0, 3.2), 0.02, rnd(-17, 24));
+      if (r < 0.65) return at(rnd(12, 23), 0.02, rnd(17, 24));
+      // East meadow and the east field margin.
+      return Math.random() < 0.5
+        ? at(rnd(25, 33), 0.02, rnd(-12, 22))
+        : at(rnd(34, 46), 0.02, rnd(13, 23));
+    }
     case "bamboo": {
       // On a low sasa leaf cluster in the grove.
       const s = pickSurface("bamboo");
@@ -584,9 +664,11 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
     }
     case "field": {
       if (perch < 0.3) {
-        // Ground singer between the crop rows.
+        // Ground singer between the crop rows (both fields).
         const row = Math.floor(rnd(0, 9));
-        return at(13.45 + row * 1.15, 0.02, rnd(-11, 9.5));
+        return Math.random() < 0.55
+          ? at(13.45 + row * 1.15, 0.02, rnd(-11, 9.5))
+          : at(35.05 + row * 1.15, 0.02, rnd(-5, 10.5));
       }
       const s = pickSurface("crop");
       if (s) return topPoint(s);
@@ -605,12 +687,12 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
       );
     case "riverbank":
       // South riverbank: low grass and bare patches （トノサマバッタ）.
-      return at(rnd(-5, 10), 0.05, rnd(27, 33.2));
+      return at(rnd(-5, 30), 0.05, rnd(27, 33.2));
     case "shortgrass":
       // Southeast short grass, plus the east field margin
       // （クルマバッタモドキ）.
-      return Math.random() < 0.8
-        ? at(rnd(11, 23), 0.05, rnd(26.5, 30.8))
+      return Math.random() < 0.85
+        ? at(rnd(11, 46.5), 0.05, rnd(26.5, 30.8))
         : at(rnd(10.8, 12.2), 0.05, rnd(-11, 10));
     case "paddy": {
       // Rice tops and the levees between plots （コバネイナゴ）.
@@ -637,14 +719,16 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
       // Gravelly bare ground by the south bank, and the dirt path
       // （イボバッタ）.
       return Math.random() < 0.75
-        ? at(rnd(14, 22.5), 0.03, rnd(31, 33.6))
+        ? at(rnd(14, 45), 0.03, rnd(31, 33.6))
         : at((Math.random() < 0.5 ? -1 : 1) * rnd(1.6, 3.0), 0.03, rnd(-16, 30));
     case "dryground":
       // Dry ground surface and dead grass: the strip south of the
       // garden/grassland and the path edges （ヒシバッタ）.
-      return Math.random() < 0.6
+      return Math.random() < 0.45
         ? at(rnd(-4, 11), 0.03, rnd(24, 27.2))
-        : at((Math.random() < 0.5 ? -1 : 1) * rnd(1.6, 3.2), 0.03, rnd(-14, 30));
+        : Math.random() < 0.55
+          ? at(rnd(34, 46), 0.03, rnd(20, 25.5))
+          : at((Math.random() < 0.5 ? -1 : 1) * rnd(1.6, 3.2), 0.03, rnd(-14, 30));
     case "kudzu": {
       // On a kudzu mound at the forest edge （ツチイナゴ）.
       const surf = pickSurface("kudzu");
@@ -654,7 +738,7 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
           perch + terrainHeight(surf.cx, surf.cz),
           Math.random() * Math.PI * 2,
         );
-      return at(rnd(-16, 14), perch, rnd(-19.5, -17.8));
+      return at(rnd(-16, 40), perch, rnd(-19.5, -17.8));
     }
     case "trunk": {
       // Generic trunk point (anchorFor rolls the species' own
@@ -690,7 +774,7 @@ const COLONIES: Partial<
   // On the thicket's field-side edge, not the far northeast corner:
   // at (18, -19.5) the chorus never reached the path or the field
   // loudly enough to be noticed (2026-12-16 player report).
-  kutsuwamushi: { x: 16.5, z: -18, spreadX: 2.8, spreadZ: 2 },
+  kutsuwamushi: { x: 20, z: -18, spreadX: 6, spreadZ: 2 },
   // One damp stretch of the west bank.
   kusakiri: { x: -19.9, z: 5, spreadX: 0.9, spreadZ: 3 },
   // Garden bushes by the house, not the hedge: カネタタキ holds the
@@ -701,12 +785,15 @@ const COLONIES: Partial<
   // apart from クチナガコオロギ's dry patch.
   shibasuzu: { x: 14.5, z: 24.8, spreadX: 2.5, spreadZ: 1.0 },
   // Northwest forest floor leaf litter.
-  moriokame: { x: -14, z: -20.5, spreadX: 3, spreadZ: 1.2 },
+  moriokame: { x: -6, z: -20.5, spreadX: 9, spreadZ: 1.2 },
   // Damp low grass on the south stretch of the west bank, below
   // the クサキリ colony, so the three Conocephalus separate by place.
   usuiro: { x: -19.9, z: 11, spreadX: 0.9, spreadZ: 3 },
   // Dry short grass at the garden's east edge, near the house.
   kuchinaga: { x: 20.5, z: 18.5, spreadX: 2, spreadZ: 1.5 },
+  // The single スズムシ holds the damp northwest forest edge,
+  // away from the other singers' dense patches.
+  suzumushi: { x: -15, z: -20.5, spreadX: 3, spreadZ: 1.2 },
 };
 
 /** Trees the ハヤシノウマオイ colony holds: the northwest forest edge. */
@@ -744,6 +831,12 @@ export function anchorFor(species: Species): Anchor {
         species.perch + terrainHeight(s.cx, s.cz),
         Math.random() * Math.PI * 2,
       );
+  }
+  if (species.id === "matsumushi") {
+    // The single マツムシ sings from the damp southwest bamboo
+    // thicket, not the hedge crowd.
+    const s = pickSurface("bamboo");
+    if (s) return topPoint(s);
   }
   if (species.id === "kanetataki") {
     const anchor = gardenAnchor(species.perch);
@@ -821,7 +914,7 @@ export function nightAnchorFor(species: Species): Anchor {
  * stays muted everywhere so ground insects still stand out.
  */
 function groundTexture(): THREE.CanvasTexture {
-  const sizeX = 1024;
+  const sizeX = 1536;
   const sizeZ = 1458;
   const canvas = document.createElement("canvas");
   canvas.width = sizeX;
@@ -1004,7 +1097,7 @@ function groundTexture(): THREE.CanvasTexture {
   // Forest floor, north band, and thicket ground up the slope
   softRect(GROUND.x0, GROUND.z0, GROUND.x1, -18, [52, 72, 40, 0.8], 2.4);
   softRect(-22, GROUND.z0, -11, -13, [62, 88, 44, 0.65], 1.8);
-  softRect(13, GROUND.z0, 25, -13, [62, 88, 44, 0.65], 1.8);
+  softRect(13, GROUND.z0, 49, -13, [62, 88, 44, 0.65], 1.8);
   // Mountain forest floor deepens toward the tree line: dark leaf
   // litter under the canopy, so the slope reads as 山林 from above.
   const litter = g.createLinearGradient(0, pz(-18), 0, pz(GROUND.z0));
@@ -1094,6 +1187,48 @@ function groundTexture(): THREE.CanvasTexture {
     ], 0.2, 0.42);
   }
 
+  // East expansion (v0.8.0): meadow between the fields, a second
+  // crop field, and east grass. Boundaries are diagonal soft
+  // rects / blob chains so the new ground does not read as
+  // another set of ruled rectangles.
+  softRect(23.5, -14, 34.5, 24, [126, 152, 78, 0.45], 2.6);
+  mottle(24, -13, 34, 23, 150, 0.8, 2.6, [
+    [148, 166, 88, 0.16], [108, 138, 64, 0.16],
+  ]);
+  softRect(33.8, 12.5, 48.5, 25.5, [118, 146, 74, 0.5], 2.4);
+  mottle(34.5, 13, 47.5, 25, 120, 0.8, 2.4, [
+    [150, 168, 92, 0.15], [104, 134, 62, 0.15],
+  ]);
+  // Dry patch in the east grass （ヒシバッタ's second ground).
+  softRect(33.5, 19.5, 47, 26, [168, 152, 96, 0.4], 1.8);
+  strokes(34, 20, 46.5, 25.8, 800, 0.12, 0.32, [
+    [190, 172, 110, 1], [156, 152, 92, 1], [128, 142, 80, 1],
+  ], 0.32);
+  // East crop field soil + furrows (rows x = 34.5 + 1.15k).
+  softRect(33.9, -7.5, 46.2, 12, [116, 92, 60, 0.88], 0.9);
+  mottle(34.1, -7.2, 46, 11.7, 90, 0.7, 1.8, [
+    [128, 102, 68, 0.2], [100, 78, 52, 0.2],
+  ]);
+  for (let x = 34.5; x < 46.1; x += 1.15) {
+    const grad = g.createLinearGradient(px(x - 0.575), 0, px(x + 0.575), 0);
+    grad.addColorStop(0, "rgba(70,52,34,0.55)");
+    grad.addColorStop(0.3, "rgba(122,96,64,0.18)");
+    grad.addColorStop(0.5, "rgba(152,122,84,0.32)");
+    grad.addColorStop(0.7, "rgba(122,96,64,0.18)");
+    grad.addColorStop(1, "rgba(70,52,34,0.55)");
+    g.fillStyle = grad;
+    g.fillRect(px(x - 0.575), pz(-7.3), px(x + 0.575) - px(x - 0.575), pz(11.8) - pz(-7.3));
+  }
+  speckle(34, -7.3, 46.1, 11.8, 2400, 0.03, 0.08, [
+    [88, 68, 44, 1], [140, 114, 78, 1], [104, 84, 56, 1],
+  ], 0.18, 0.4);
+  path([[34, 2.2], [46.1, 2.2]], 0.55, [152, 124, 86, 0.75], 0.3);
+  // Forest floor continues east across the slope.
+  softRect(24, GROUND.z0, GROUND.x1, -13, [62, 88, 44, 0.6], 2.2);
+  strokes(24, -19, GROUND.x1 - 0.5, -13.5, 900, 0.1, 0.3, [
+    [96, 78, 46, 1], [70, 92, 50, 1], [80, 66, 42, 1],
+  ], 0.3);
+
   // River banks: pale sand/gravel easing into a dark wet edge at
   // the waterline, on the west, south and east. The rivers end at
   // the mountain foot; north is slope and forest floor all the way
@@ -1143,7 +1278,6 @@ function groundTexture(): THREE.CanvasTexture {
     g.fill();
   };
   wavyBank(GROUND.x0, -1, 4.7, -19, GROUND.z1, false, SHORE_PHASE.west);
-  wavyBank(GROUND.x1, 1, 4.6, -19, GROUND.z1, false, SHORE_PHASE.east);
   wavyBank(GROUND.z1, 1, 3.4, GROUND.x0, GROUND.x1, true, SHORE_PHASE.south);
   // North of z=-19 the west/east banks climb the mountain slope:
   // the sand strip narrows and feathers out as the forest floor
@@ -1173,12 +1307,8 @@ function groundTexture(): THREE.CanvasTexture {
     );
   };
   northBank(GROUND.x0, 1);
-  northBank(GROUND.x1, -1);
   // Bank grain: fine sand and small stones, low contrast
   speckle(GROUND.x0, -19, -19.8, GROUND.z1, 7000, 0.025, 0.07, [
-    [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
-  ], 0.16, 0.38);
-  speckle(22.3, -19, GROUND.x1, GROUND.z1, 7000, 0.025, 0.07, [
     [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
   ], 0.16, 0.38);
   speckle(GROUND.x0, 33.4, GROUND.x1, GROUND.z1, 7000, 0.025, 0.07, [
@@ -1188,9 +1318,6 @@ function groundTexture(): THREE.CanvasTexture {
   speckle(GROUND.x0, GROUND.z0, GROUND.x0 + 1.7, -18.5, 800, 0.025, 0.07, [
     [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
   ], 0.14, 0.32);
-  speckle(GROUND.x1 - 1.7, GROUND.z0, GROUND.x1, -18.5, 800, 0.025, 0.07, [
-    [150, 136, 102, 1], [196, 182, 140, 1], [128, 118, 92, 1],
-  ], 0.14, 0.32);
   // Wet sheen and grass creeping into the bank: a dark damp
   // band hugging each waterline, with short strokes where the
   // meadow gives way to shingle, so the shore transition reads
@@ -1198,16 +1325,10 @@ function groundTexture(): THREE.CanvasTexture {
   mottle(GROUND.x0, -19, -22.6, GROUND.z1, 130, 0.4, 1.3, [
     [96, 98, 74, 0.18], [116, 118, 90, 0.15],
   ]);
-  mottle(24.8, -19, GROUND.x1, GROUND.z1, 130, 0.4, 1.3, [
-    [96, 98, 74, 0.18], [116, 118, 90, 0.15],
-  ]);
   mottle(GROUND.x0, 34.9, GROUND.x1, GROUND.z1, 130, 0.4, 1.3, [
     [96, 98, 74, 0.18], [116, 118, 90, 0.15],
   ]);
   strokes(-21.5, -18, -19.9, GROUND.z1 - 0.4, 1100, 0.1, 0.3, [
-    [118, 140, 78, 1], [148, 156, 96, 1], [96, 122, 66, 1],
-  ], 0.32);
-  strokes(22.1, -18, 23.7, GROUND.z1 - 0.4, 1100, 0.1, 0.3, [
     [118, 140, 78, 1], [148, 156, 96, 1], [96, 122, 66, 1],
   ], 0.32);
   strokes(GROUND.x0 + 0.6, 33.3, GROUND.x1 - 0.6, 34.9, 1100, 0.1, 0.3, [
@@ -1220,7 +1341,6 @@ function groundTexture(): THREE.CanvasTexture {
   // tone for more than a few metres.
   for (const [edge, outward, innerDist, a0, a1, horizontal, phase] of [
     [GROUND.x0, -1, 4.7, -18.5, GROUND.z1 - 0.3, false, SHORE_PHASE.west],
-    [GROUND.x1, 1, 4.6, -18.5, GROUND.z1 - 0.3, false, SHORE_PHASE.east],
     [GROUND.z1, 1, 3.4, GROUND.x0 + 0.4, GROUND.x1 - 0.4, true, SHORE_PHASE.south],
   ] as const) {
     for (let along = a0; along <= a1; along += 0.55) {
@@ -1252,9 +1372,6 @@ function groundTexture(): THREE.CanvasTexture {
   strokes(GROUND.x0 + 0.5, GROUND.z0 + 1, GROUND.x0 + 2.4, -17.5, 650, 0.1, 0.3, [
     [96, 122, 66, 1], [118, 140, 78, 1], [80, 104, 56, 1],
   ], 0.3);
-  strokes(GROUND.x1 - 2.4, GROUND.z0 + 1, GROUND.x1 - 0.5, -17.5, 650, 0.1, 0.3, [
-    [96, 122, 66, 1], [118, 140, 78, 1], [80, 104, 56, 1],
-  ], 0.3);
 
   // Silent-grasshopper habitats in the southern extension, painted
   // after the banks so their ground reads clearly: paddy mud
@@ -1279,24 +1396,24 @@ function groundTexture(): THREE.CanvasTexture {
   path([[-13.0, 26.85], [-13.0, 32.15]], 0.42, levee, 0.35);
   path([[-6.85, 26.85], [-6.85, 32.15]], 0.42, levee, 0.35);
   // Riverbank low grass with worn sandy patches
-  softRect(-5.5, 26.6, 10.5, 33.8, [140, 162, 84, 0.62], 1.6);
-  mottle(-5, 27, 10, 33.4, 130, 0.5, 1.6, [
+  softRect(-5.5, 26.6, 30, 33.8, [140, 162, 84, 0.62], 1.6);
+  mottle(-5, 27, 29, 33.4, 200, 0.5, 1.6, [
     [156, 174, 92, 0.2], [120, 146, 72, 0.2], [178, 160, 110, 0.18],
   ]);
-  speckle(-5, 27, 10, 33.4, 1600, 0.03, 0.08, [
+  speckle(-5, 27, 29, 33.4, 2400, 0.03, 0.08, [
     [110, 134, 64, 1], [168, 186, 104, 1], [178, 160, 110, 1],
   ], 0.14, 0.32);
   // Southeast short grass: dry yellow-green, patchy
-  softRect(10.8, 26.2, 23.4, 31.0, [112, 140, 70, 0.8], 1.5);
-  mottle(11.2, 26.6, 23, 30.7, 110, 0.5, 1.5, [
+  softRect(10.8, 26.2, 47.5, 31.0, [112, 140, 70, 0.8], 1.5);
+  mottle(11.2, 26.6, 47, 30.7, 240, 0.5, 1.5, [
     [164, 176, 96, 0.2], [132, 150, 76, 0.2], [172, 164, 104, 0.16],
   ]);
-  speckle(11.2, 26.6, 23, 30.7, 1800, 0.03, 0.08, [
+  speckle(11.2, 26.6, 47, 30.7, 3600, 0.03, 0.08, [
     [96, 124, 58, 1], [150, 168, 92, 1],
   ], 0.14, 0.3);
   // Blade grain in the short grass too, with a dry minority so
   // it stays sun-bleached at the edges without going pale.
-  strokes(11.2, 26.5, 23.2, 30.8, 7000, 0.06, 0.17, [
+  strokes(11.2, 26.5, 47.2, 30.8, 13000, 0.06, 0.17, [
     [78, 116, 52, 1], [104, 140, 64, 1], [132, 158, 80, 1], [158, 156, 96, 1],
   ], 0.3);
   // Bare gravel by the south bank （イボバッタ's ground): grey-tan
@@ -1305,21 +1422,21 @@ function groundTexture(): THREE.CanvasTexture {
   // stones, and dry-grass tint creeping in from the short-grass
   // edge so the boundary is a gradient, not a line. Real pebble
   // instances are scattered over it in buildWorld.
-  softRect(13.6, 30.8, 23.2, 34.0, [166, 154, 130, 0.95], 1.3);
-  mottle(13.8, 31, 23, 33.9, 90, 0.6, 1.8, [
+  softRect(13.6, 30.8, 46.5, 34.0, [166, 154, 130, 0.95], 1.3);
+  mottle(13.8, 31, 46, 33.9, 200, 0.6, 1.8, [
     [178, 166, 140, 0.22], [150, 142, 120, 0.22], [162, 150, 124, 0.2],
   ]);
-  speckle(13.7, 30.9, 23.1, 34.0, 6500, 0.025, 0.065, [
+  speckle(13.7, 30.9, 46.2, 34.0, 12000, 0.025, 0.065, [
     [138, 130, 112, 1], [188, 176, 150, 1], [158, 146, 122, 1],
     [120, 114, 100, 1], [200, 188, 162, 1],
   ], 0.2, 0.45);
-  speckle(13.8, 31, 23, 33.9, 420, 0.07, 0.13, [
+  speckle(13.8, 31, 46, 33.9, 800, 0.07, 0.13, [
     [132, 124, 108, 1], [182, 170, 146, 1], [150, 140, 118, 1],
   ], 0.3, 0.55);
-  mottle(13.8, 30.5, 23, 31.8, 46, 0.4, 1.1, [
+  mottle(13.8, 30.5, 46, 31.8, 100, 0.4, 1.1, [
     [150, 162, 92, 0.2], [168, 164, 104, 0.18],
   ]);
-  strokes(13.9, 30.7, 22.9, 32.4, 260, 0.12, 0.3, [
+  strokes(13.9, 30.7, 46, 32.4, 520, 0.12, 0.3, [
     [168, 158, 102, 1], [140, 150, 88, 1],
   ], 0.3);
   // Dry ground strip （ヒシバッタ): parched grass and dead thatch
@@ -1339,6 +1456,9 @@ function groundTexture(): THREE.CanvasTexture {
   strokes(-4.1, -13.4, 11.1, 23.4, 7000, 0.08, 0.22, [
     [76, 116, 52, 1], [104, 140, 66, 1], [130, 154, 82, 1],
   ], 0.24);
+  strokes(23.8, -13.5, 48, 25.5, 9000, 0.08, 0.22, [
+    [80, 120, 54, 1], [108, 144, 68, 1], [134, 158, 84, 1],
+  ], 0.24);
   // Dirt paths, painted last over the habitats: south bank up the
   // mountain slope into the forest, branch east along the
   // front-garden fence, then a spur north through the gate to the
@@ -1346,18 +1466,23 @@ function groundTexture(): THREE.CanvasTexture {
   // the edges feather into the grass; a paler worn strip runs
   // down the middle.
   const mainPath: [number, number][] = [];
-  for (let z = -33; z <= 34.4; z += 4.2) {
-    mainPath.push([Math.sin(z * 0.32) * 0.16, z]);
+  for (let z = -33; z <= 34.4; z += 2.1) {
+    mainPath.push([mainPathX(z), z]);
   }
+  const eastPathPts = EAST_PATH.map(([x, z]) => [x, z] as [number, number]);
   const dirt: RGBA = [169, 138, 95, 0.96];
   path(mainPath, 2.5, dirt, 0.6);
-  path([[0, 26.6], [9.5, 26.55], [19.5, 26.6]], 1.4, dirt, 0.5);
+  path([[mainPathX(26.6), 26.6], [9.5, 26.55], [19.5, 26.6]], 1.4, dirt, 0.5);
   path([[19.5, 27.1], [19.5, 24.2]], 1.6, dirt, 0.45);
+  path(eastPathPts, 1.7, dirt, 0.55);
+  path(FOREST_PATH.map(([x, z]) => [x, z] as [number, number]), 1.5, dirt, 0.55);
   const worn: RGBA = [188, 160, 116, 0.5];
   path(mainPath, 1.15, worn, 0.7);
-  path([[0, 26.6], [19.5, 26.6]], 0.65, worn, 0.55);
+  path([[mainPathX(26.6), 26.6], [19.5, 26.6]], 0.65, worn, 0.55);
   path([[19.5, 27.1], [19.5, 24.2]], 0.75, worn, 0.5);
-  speckle(-1.3, -33, 1.3, 34.4, 2400, 0.025, 0.07, [
+  path(eastPathPts, 0.8, worn, 0.6);
+  path(FOREST_PATH.map(([x, z]) => [x, z] as [number, number]), 0.7, worn, 0.6);
+  speckle(-2.2, -33, 2.2, 34.4, 2400, 0.025, 0.07, [
     [140, 112, 76, 1], [196, 168, 124, 1], [156, 128, 88, 1],
   ], 0.16, 0.36);
   speckle(0, 25.95, 19.5, 27.25, 700, 0.025, 0.07, [
@@ -1720,8 +1845,8 @@ const GRASS_ZONES: GrassZone[] = [
     // kudzu mounds and broadleaf plants.
     name: "forest edge",
     kind: "weed",
-    count: 950,
-    x0: -19.3, x1: 22.9, z0: -19.3, z1: -13.2,
+    count: 1500,
+    x0: -19.3, x1: 47.5, z0: -19.3, z1: -13.2,
     height: [0.45, 0.8], width: [0.5, 0.7],
     hue: [0.235, 0.305], saturation: [0.32, 0.5], lightness: [0.68, 0.9],
     tilt: 0.1,
@@ -1737,8 +1862,8 @@ const GRASS_ZONES: GrassZone[] = [
     // leaf litter, not a meadow up the slope.
     name: "mountain undergrowth",
     kind: "weed",
-    count: 380,
-    x0: -19.3, x1: 22.9, z0: -32.9, z1: -19.3,
+    count: 620,
+    x0: -19.3, x1: 47.5, z0: -32.9, z1: -19.3,
     height: [0.24, 0.5], width: [0.44, 0.62],
     hue: [0.24, 0.31], saturation: [0.3, 0.46], lightness: [0.62, 0.84],
     tilt: 0.08,
@@ -1748,8 +1873,8 @@ const GRASS_ZONES: GrassZone[] = [
     // bare gravel begins.
     name: "southeast short grass",
     kind: "lawn",
-    count: 900,
-    x0: 11.15, x1: 23.2, z0: 26.45, z1: 30.6,
+    count: 1900,
+    x0: 11.15, x1: 47.2, z0: 26.45, z1: 30.6,
     height: [0.18, 0.3], width: [0.38, 0.52],
     hue: [0.2, 0.26], saturation: [0.36, 0.54], lightness: [0.74, 0.95],
     tilt: 0.06,
@@ -1760,8 +1885,8 @@ const GRASS_ZONES: GrassZone[] = [
     // so the boundary is a gradient of plants, not a line.
     name: "bare gravel fringe",
     kind: "lawn",
-    count: 120,
-    x0: 13.9, x1: 23.0, z0: 30.15, z1: 31.9,
+    count: 240,
+    x0: 13.9, x1: 46.2, z0: 30.15, z1: 31.9,
     height: [0.12, 0.26], width: [0.34, 0.46],
     hue: [0.15, 0.22], saturation: [0.3, 0.46], lightness: [0.68, 0.9],
     tilt: 0.08,
@@ -1788,6 +1913,36 @@ const GRASS_ZONES: GrassZone[] = [
     tilt: 0.07,
   },
   {
+    // East meadow between the two crop fields (v0.8.0).
+    name: "east meadow",
+    kind: "weed",
+    count: 1500,
+    x0: 23.6, x1: 33.9, z0: -13.5, z1: 25.8,
+    height: [0.4, 0.72], width: [0.5, 0.7],
+    hue: [0.21, 0.275], saturation: [0.34, 0.54], lightness: [0.72, 0.95],
+    tilt: 0.1,
+  },
+  {
+    // East grass south of the east crop field.
+    name: "east grass",
+    kind: "weed",
+    count: 1300,
+    x0: 33.9, x1: 47.6, z0: 12.4, z1: 25.9,
+    height: [0.36, 0.64], width: [0.48, 0.68],
+    hue: [0.215, 0.28], saturation: [0.34, 0.54], lightness: [0.72, 0.95],
+    tilt: 0.09,
+  },
+  {
+    // Meadow north of the east crop field, up to the forest edge.
+    name: "east field north margin",
+    kind: "weed",
+    count: 650,
+    x0: 33.9, x1: 47.6, z0: -13.8, z1: -5.5,
+    height: [0.4, 0.7], width: [0.5, 0.7],
+    hue: [0.225, 0.29], saturation: [0.32, 0.5], lightness: [0.68, 0.9],
+    tilt: 0.1,
+  },
+  {
     // Grassy strip between the crop field and the garden fence.
     name: "crop south margin",
     kind: "weed",
@@ -1808,17 +1963,20 @@ const GRASS_ZONES: GrassZone[] = [
  */
 function grassExcluded(x: number, z: number): boolean {
   return (
-    Math.abs(x) < 1.72 || // north-south dirt path
+    Math.abs(x - mainPathX(z)) < 1.72 || // curved north-south dirt path
+    distToEastPath(x, z) < 1.35 || // east dirt path (v0.8.0)
+    distToForestPath(x, z) < 1.2 || // forest-edge loop path
     inRect(x, z, -0.5, 19.9, 25.55, 27.65) || // branch path to the gate
     inRect(x, z, 18.35, 20.65, 23.8, 27.65) || // door spur
     inRect(x, z, 11.75, 23.75, -13.25, 11.25) || // crop field
+    inRect(x, z, 33.8, 46.3, -7.6, 12.1) || // east crop field
     inRect(x, z, -19.75, -6.25, 26.25, 32.75) || // paddy
     inRect(x, z, -5.75, 10.75, 26.25, 34.5) || // south riverbank
-    inRect(x, z, 13.35, 24.5, 31.95, 34.5) || // bare gravel (fringe tufts root north of this)
+    inRect(x, z, 13.35, 46.8, 31.95, 34.5) || // bare gravel (fringe tufts root north of this)
     inRect(x, z, -4.75, 11.05, 25.3, 27.05) || // dry ground strip (fringe tufts root north of this)
     inRect(x, z, 15.95, 23.05, 18.65, 24.35) || // house (south-facing: 6.4 wide, 5 deep)
     inRect(x, z, 7.85, 10.15, -12.6, 12.6) || // hedge interior
-    x < -19.35 || x > 23.35 || z > 33.35 // river banks
+    x < -19.35 || x > 48.2 || z > 33.35 // west/south river banks, east tree line
   );
 }
 
@@ -2694,7 +2852,6 @@ export function buildWorld(scene: THREE.Scene): World {
       }
     };
     addShore(GROUND.x0, -1, GROUND.z0 + 0.2, GROUND.z1, false, SHORE_PHASE.west);
-    addShore(GROUND.x1, 1, GROUND.z0 + 0.2, GROUND.z1, false, SHORE_PHASE.east);
     addShore(GROUND.z1, 1, GROUND.x0, GROUND.x1, true, SHORE_PHASE.south);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
@@ -2732,7 +2889,7 @@ export function buildWorld(scene: THREE.Scene): World {
   // climbing the mountain slope to the north (terrainHeight). Plane
   // local (x, y) maps to world (cx + x, cz - y) once rotated flat,
   // and the local z becomes the height.
-  const groundGeo = new THREE.PlaneGeometry(groundW, groundH, 110, 160);
+  const groundGeo = new THREE.PlaneGeometry(groundW, groundH, 150, 160);
   {
     const pos = groundGeo.getAttribute("position") as THREE.BufferAttribute;
     const fall = (d: number) => {
@@ -2752,15 +2909,10 @@ export function buildWorld(scene: THREE.Scene): World {
       let dz = 0;
       let bump = 0;
       const dWest = wx - GROUND.x0;
-      const dEast = GROUND.x1 - wx;
       const dSouth = GROUND.z1 - wz;
       if (dWest < 3.1) {
         dx -= shoreMeander(wz, SHORE_PHASE.west) * fall(dWest);
         bump += shoreBump(wz, SHORE_PHASE.west) * fall(dWest * 2.2);
-      }
-      if (dEast < 3.1) {
-        dx += shoreMeander(wz, SHORE_PHASE.east) * fall(dEast);
-        bump += shoreBump(wz, SHORE_PHASE.east) * fall(dEast * 2.2);
       }
       if (dSouth < 3.1) {
         dz += shoreMeander(wx, SHORE_PHASE.south) * fall(dSouth);
@@ -2783,7 +2935,6 @@ export function buildWorld(scene: THREE.Scene): World {
       let toneVar = 1;
       const shores: readonly (readonly [number, number, number])[] = [
         [dWest, wz, SHORE_PHASE.west],
-        [dEast, wz, SHORE_PHASE.east],
         [dSouth, wx, SHORE_PHASE.south],
       ];
       for (const [d, along, phase] of shores) {
@@ -2821,9 +2972,9 @@ export function buildWorld(scene: THREE.Scene): World {
   // north closes with 山林 instead of water. One displaced plane,
   // flat-shaded like the rest of the low-poly world.
   {
-    const mtnW = 92;
+    const mtnW = 124;
     const mtnH = 15;
-    const mtnCx = 1;
+    const mtnCx = 13;
     const mtnCz = GROUND.z0 - mtnH / 2;
     const mtnGeo = new THREE.PlaneGeometry(mtnW, mtnH, 72, 24);
     const pos = mtnGeo.getAttribute("position") as THREE.BufferAttribute;
@@ -2839,7 +2990,7 @@ export function buildWorld(scene: THREE.Scene): World {
       // a straight line across the river valley; pull those edge
       // vertices north by a hashed amount so the valley side
       // meets the water irregularly.
-      const beyond = Math.max(GROUND.x0 - wx, wx - GROUND.x1, 0);
+      const beyond = Math.max(GROUND.x0 - wx, 0);
       if (beyond > 0 && wz > GROUND.z0 - 0.01) {
         const jag = Math.abs(Math.sin(wx * 7.13) * 43758.5453) % 1;
         wz -= Math.min(1, beyond / 3) * (0.6 + jag * 3.2);
@@ -3003,7 +3154,6 @@ export function buildWorld(scene: THREE.Scene): World {
     group.add(skirt);
   };
   addShoreSkirt(GROUND.x0, -1, GROUND.z0, GROUND.z1, false, SHORE_PHASE.west, 20261229);
-  addShoreSkirt(GROUND.x1, 1, GROUND.z0, GROUND.z1, false, SHORE_PHASE.east, 20261230);
   addShoreSkirt(GROUND.z1, 1, GROUND.x0, GROUND.x1, true, SHORE_PHASE.south, 20261231);
 
   // Distant hills ring so the horizon never shows a void
@@ -3012,7 +3162,7 @@ export function buildWorld(scene: THREE.Scene): World {
     const angle = (i / 14) * Math.PI * 2 + 0.2;
     const dist = 66 + (i % 3) * 10;
     const hill = new THREE.Mesh(new THREE.ConeGeometry(22 + (i % 4) * 5, 13 + (i % 3) * 5, 7), hillMat);
-    hill.position.set(Math.cos(angle) * dist, -0.4, Math.sin(angle) * dist);
+    hill.position.set(13 + Math.cos(angle) * dist, -0.4, Math.sin(angle) * dist);
     group.add(hill);
   }
 
@@ -3299,16 +3449,18 @@ export function buildWorld(scene: THREE.Scene): World {
   // Sideways jitter stays small enough that neighbouring trunks
   // always leave a walkable gap between them, whatever the random
   // draw: the rows must never seal shut across the slope.
-  for (let x = -23; x <= 25; x += 3.4) {
+  for (let x = -23; x <= 47; x += 3.4) {
     const tx = x + (Math.random() - 0.5) * 0.9;
-    if (Math.abs(tx) < 2.3) continue; // the path climbs through
-    addTree(tx, -25.6 - Math.random() * 1.6, 1.2 + Math.random() * 0.5);
+    const tz = -25.6 - Math.random() * 1.6;
+    if (Math.abs(tx - mainPathX(tz)) < 2.3) continue; // the path climbs through
+    addTree(tx, tz, 1.2 + Math.random() * 0.5);
   }
   for (const [rowZ, step] of [[-29.3, 3.8], [-32.4, 4.2]] as const) {
-    for (let x = -22; x <= 24; x += step) {
+    for (let x = -22; x <= 47; x += step) {
       const tx = x + (Math.random() - 0.5) * 1.1;
-      if (Math.abs(tx) < 2.3) continue; // the path climbs through
-      addTree(tx, rowZ + (Math.random() - 0.5) * 1.4, 1.25 + Math.random() * 0.5);
+      const tz = rowZ + (Math.random() - 0.5) * 1.4;
+      if (Math.abs(tx - mainPathX(tz)) < 2.3) continue; // the path climbs through
+      addTree(tx, tz, 1.25 + Math.random() * 0.5);
     }
   }
   for (const spot of TREE_SPOTS) {
@@ -3326,7 +3478,7 @@ export function buildWorld(scene: THREE.Scene): World {
   // mass, no shadows, and a slightly lifted lightness so the
   // ridge stays hazier than the playable forest.
   {
-    const backdropCount = 178;
+    const backdropCount = 216;
     const trunkGeo = new THREE.CylinderGeometry(0.185, 0.29, 3.0, 7);
     trunkGeo.translate(0, 1.5, 0);
     const backdropTrunks = new THREE.InstancedMesh(trunkGeo, trunkMat, backdropCount);
@@ -3334,10 +3486,10 @@ export function buildWorld(scene: THREE.Scene): World {
     const backdropBranches: BranchSeg[] = [];
     const d = new THREE.Object3D();
     for (let i = 0; i < backdropCount; i++) {
-      const treeLine = i < 28;
+      const treeLine = i < 40;
       const x = treeLine
-        ? -23 + (i / 27) * 48 + (Math.random() - 0.5) * 1.2
-        : -43 + Math.random() * 88;
+        ? -23 + (i / 39) * 72 + (Math.random() - 0.5) * 1.2
+        : -43 + Math.random() * 112;
       const z = treeLine
         ? // Just past the walkable bound (PLAY.z0), so the trunks
           // themselves are the wall the player stops at, not an
@@ -3402,9 +3554,20 @@ export function buildWorld(scene: THREE.Scene): World {
   for (let z = -20; z <= 38; z += 4.2) {
     // baseY matches the far-bank strips (-0.12) so trunks meet them.
     addTree(-33 - Math.random() * 4, z + (Math.random() - 0.5) * 2, 1.25 + Math.random() * 0.6, false, false, -0.12);
-    addTree(35 + Math.random() * 4, z + (Math.random() - 0.5) * 2, 1.25 + Math.random() * 0.6, false, false, -0.12);
   }
-  for (let x = -30; x <= 34; x += 4.4) {
+  // East tree line (v0.8.0): dense backdrop trees just past the
+  // playable edge, standing on the terrain (slope to the north),
+  // so the east closes with forest instead of a river.
+  for (let z = -33; z <= 33; z += 3.4) {
+    const tx = 50.5 + Math.random() * 3.5;
+    const tz = z + (Math.random() - 0.5) * 1.8;
+    addTree(tx, tz, 1.3 + Math.random() * 0.6, false, false, terrainHeight(tx, tz) - 0.12);
+    if (z % 6.8 < 3.4) {
+      const bx = 54.5 + Math.random() * 4;
+      addTree(bx, tz + 1.7, 1.4 + Math.random() * 0.7, false, false, terrainHeight(bx, tz) - 0.12);
+    }
+  }
+  for (let x = -30; x <= 58; x += 4.4) {
     addTree(x + (Math.random() - 0.5) * 2, 45 + Math.random() * 4, 1.25 + Math.random() * 0.6, false, false, -0.12);
   }
   // The far-shore trees collected by addTree, instanced once:
@@ -3494,8 +3657,7 @@ export function buildWorld(scene: THREE.Scene): World {
       }
     };
     addFarBank(-30, -1, -40, 48, false, 1.3);
-    addFarBank(32, 1, -40, 48, false, 4.2);
-    addFarBank(42, 1, -48, 50, true, 2.6);
+    addFarBank(42, 1, -48, 76, true, 2.6);
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
@@ -3511,6 +3673,37 @@ export function buildWorld(scene: THREE.Scene): World {
     );
     farBanks.receiveShadow = true;
     group.add(farBanks);
+  }
+
+  // East backdrop ground (v0.8.0): land continuing past the east
+  // tree line, following the terrain up the slope, so no water
+  // shows beyond the playable edge — the east is forest and
+  // fields continuing, not a river.
+  {
+    const geo = new THREE.PlaneGeometry(46, 96, 24, 48);
+    const pos = geo.getAttribute("position") as THREE.BufferAttribute;
+    const colors = new Float32Array(pos.count * 3);
+    const cA = new THREE.Color("#52703c");
+    const cB = new THREE.Color("#425e32");
+    const c = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const wx = 72 + pos.getX(i);
+      const wz = -4 - pos.getY(i);
+      pos.setZ(i, terrainHeight(wx, wz) - 0.09);
+      const hash = Math.abs(Math.sin(wx * 12.9898 + wz * 78.233) * 43758.5453) % 1;
+      c.copy(cA).lerp(cB, hash);
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    geo.computeVertexNormals();
+    const eastLand = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, flatShading: true }),
+    );
+    eastLand.rotation.x = -Math.PI / 2;
+    eastLand.position.set(72, 0, -4);
+    eastLand.receiveShadow = true;
+    group.add(eastLand);
   }
 
   // Crossed-card grass across the satoyama (see GRASS_ZONES):
@@ -3713,15 +3906,20 @@ export function buildWorld(scene: THREE.Scene): World {
     roughness: 1,
     flatShading: true,
   });
-  const susukiCount = 160;
+  const susukiCount = 220;
   const susukiPlumes = new THREE.InstancedMesh(plumeGeo, plumeMat, susukiCount);
   const susukiStalks = new THREE.InstancedMesh(stalkGeo, stalkMat, susukiCount);
   const susukiBases: { x: number; z: number; rx: number; ry: number; rz: number; s: number }[] =
     [];
   for (let i = 0; i < susukiCount; i++) {
+    // West field, plus the east meadow (v0.8.0); keep off the
+    // east path by nudging east plants west of it when close.
+    let sx = i < 150 ? -20.5 + Math.random() * 15 : 24.5 + Math.random() * 8.5;
+    let sz = -12 + Math.random() * 32;
+    if (sx > 23 && distToEastPath(sx, sz) < 1.6) sx -= 2.4;
     susukiBases.push({
-      x: -20.5 + Math.random() * 15,
-      z: -12 + Math.random() * 32,
+      x: sx,
+      z: sz,
       rx: (Math.random() - 0.5) * 0.3,
       ry: Math.random() * Math.PI,
       rz: (Math.random() - 0.5) * 0.3,
@@ -4177,13 +4375,30 @@ export function buildWorld(scene: THREE.Scene): World {
   for (let i = 0; i < 11; i++) addBush(15 + Math.random() * 8, -24 + Math.random() * 9, 0.9 + Math.random() * 0.7);
   addBush(-5, 23.5, 1.1);
   addBush(5.5, -16, 1.0);
+  // East expansion (v0.8.0): thicket across the east forest edge,
+  // a loose diagonal thicket line along the old field's east
+  // side, and scattered meadow bushes — all clear of the east
+  // path and the east crop field.
+  for (let i = 0; i < 13; i++) addBush(26 + Math.random() * 20, -24 + Math.random() * 9, 0.9 + Math.random() * 0.7);
+  for (let i = 0; i < 9; i++) {
+    const t = i / 8;
+    addBush(24.8 + t * 3.2 + (Math.random() - 0.5), -12 + t * 22, 0.85 + Math.random() * 0.5);
+  }
+  for (let i = 0; i < 14; i++) {
+    let bx = 24.5 + Math.random() * 22.5;
+    const bz = -12 + Math.random() * 36;
+    if (bx > 33.5 && bz > -8.5 && bz < 12.5) bx = 25 + Math.random() * 7; // not in the east crop field
+    if (distToEastPath(bx, bz) < 2.0) bx += bx < 31 ? -2.6 : 2.6;
+    addBush(bx, bz, 0.85 + Math.random() * 0.6);
+  }
   // Undergrowth in the walkable mountain forest. Not recorded as
   // perch surfaces: the thicket singers keep to their established
   // patches below, so the deep forest stays quieter than the edge.
-  for (let i = 0; i < 18; i++) {
-    let bx = -21 + Math.random() * 44;
-    if (Math.abs(bx) < 2.4) bx += bx < 0 ? -3 : 3;
-    addBush(bx, -32.8 + Math.random() * 6.6, 0.9 + Math.random() * 0.6, "thicket", false);
+  for (let i = 0; i < 27; i++) {
+    let bx = -21 + Math.random() * 68;
+    const bz0 = -32.8 + Math.random() * 6.6;
+    if (Math.abs(bx - mainPathX(bz0)) < 2.4) bx += bx < 0 ? -3 : 3;
+    addBush(bx, bz0, 0.9 + Math.random() * 0.6, "thicket", false);
   }
   // Garden bushes along the fence: カネタタキ's colony and the
   // leaf perchers' garden half sit on these.
@@ -4765,6 +4980,9 @@ export function buildWorld(scene: THREE.Scene): World {
   addKudzu(4, -18.6, 1.1);
   addKudzu(14, -18.2, 1.0);
   addKudzu(20.5, -15.5, 0.9);
+  addKudzu(29, -18.4, 1.05);
+  addKudzu(38.5, -18.8, 1.1);
+  addKudzu(45.5, -16.5, 0.95);
   // All bushes and kudzu mounds, instanced once.
   group.add(buildClusterMesh(bushClusters));
   group.add(buildBranchMesh(bushTwigs, trunkMat));
@@ -4923,6 +5141,13 @@ export function buildWorld(scene: THREE.Scene): World {
   addBroadleaf(23, 25.2, 1.0);
   addBroadleaf(-5.8, 32.8, 1.0);
   addBroadleaf(12.8, 33.2, 1.0);
+  // East meadow / east grass plants, clear of the east path.
+  addBroadleaf(26.5, 2, 1.05);
+  addBroadleaf(28.8, 16.5, 1.0);
+  addBroadleaf(35.5, 15.5, 1.1);
+  addBroadleaf(43, 20, 1.0);
+  addBroadleaf(46.5, 8, 1.05);
+  addBroadleaf(36, 30.5, 1.0);
   {
     const mesh = new THREE.InstancedMesh(
       broadleafLeafGeo,
@@ -5026,16 +5251,31 @@ export function buildWorld(scene: THREE.Scene): World {
     );
     ridgeGeo.setIndex(indices);
     ridgeGeo.computeVertexNormals();
-    // Ten rows, three plots each (gaps at the cross paths).
+    // Ten rows, three plots each (gaps at the cross paths), plus
+    // the east field (v0.8.0): ten rows, two plots, its north
+    // edge stepping diagonally so the field is not a rectangle.
     const plots: readonly (readonly [number, number])[] = [
       [-8.75, 8], [-0.55, 7.4], [7.25, 7.2],
     ];
-    const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 30);
+    const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 50);
     const d = new THREE.Object3D();
     let ridgeIdx = 0;
     for (let row = 0; row < 10; row++) {
       for (const [cz, len] of plots) {
         d.position.set(12.9 + row * 1.15, 0, cz);
+        d.rotation.set(0, Math.random() < 0.5 ? 0 : Math.PI, 0);
+        d.scale.set(0.96 + Math.random() * 0.08, 0.92 + Math.random() * 0.16, len / 8);
+        d.updateMatrix();
+        ridges.setMatrixAt(ridgeIdx, d.matrix);
+        clusterColor.setHSL(0.08, 0.18, 0.9 + Math.random() * 0.12);
+        ridges.setColorAt(ridgeIdx, clusterColor);
+        ridgeIdx++;
+      }
+    }
+    for (let row = 0; row < 10; row++) {
+      const north = -6.8 + row * 0.35; // diagonal north edge
+      for (const [cz, len] of [[(north + 1.6) / 2, 1.6 - north], [6.9, 9]] as const) {
+        d.position.set(34.5 + row * 1.15, 0, cz);
         d.rotation.set(0, Math.random() < 0.5 ? 0 : Math.PI, 0);
         d.scale.set(0.96 + Math.random() * 0.08, 0.92 + Math.random() * 0.16, len / 8);
         d.updateMatrix();
@@ -5059,16 +5299,21 @@ export function buildWorld(scene: THREE.Scene): World {
   }
   const cropLeaves: CropLeaf[] = [];
   const cropStems: BranchSeg[] = [];
-  for (let x = 12.9; x < 23.4; x += 1.15) {
+  for (const field of [
+    { x0: 12.9, z0: -12.4, z1: 10.6, cross: [-4.5, 3.4] },
+    { x0: 34.5, z0: -6.4, z1: 11.4, cross: [2.2] },
+  ] as const) {
+  for (let x = field.x0; x < field.x0 + 10.5; x += 1.15) {
     const rowHue = (Math.random() - 0.5) * 0.02;
-    for (let z = -12.4; z < 10.6; z += 1.05) {
-      // No plants rooted in the two cross paths (z = -4.5 / 3.4,
-      // where the ridge plots already gap): the z = 3.35 row sat
-      // squarely in the southern path, and the flat cabbage rows
-      // flanking the northern one (z = -5.05 / -4.0) covered it
-      // with leaves from both sides. Their perch surfaces go
-      // with them; the remaining crop surfaces are plenty.
-      if (Math.abs(z + 4.5) < 0.6 || Math.abs(z - 3.4) < 0.6) continue;
+    for (let z = field.z0; z < field.z1; z += 1.05) {
+      // No plants rooted in the cross paths (where the ridge
+      // plots already gap): a row sat squarely in the southern
+      // path, and flat cabbage rows flanking the northern one
+      // covered it with leaves from both sides (v0.7.7). Their
+      // perch surfaces go with them; the rest are plenty.
+      if (field.cross.some((c) => Math.abs(z - c) < 0.6)) continue;
+      // East field's diagonal north edge.
+      if (field.x0 > 30 && z < -6.8 + ((x - 34.5) / 1.15) * 0.35 + 0.4) continue;
       const cx = x + (Math.random() - 0.5) * 0.2;
       const cz = z + (Math.random() - 0.5) * 0.3;
       const s = 0.8 + Math.random() * 0.55;
@@ -5141,6 +5386,7 @@ export function buildWorld(scene: THREE.Scene): World {
         leaf(4, 0.15, 0.02, 0.3, 0.38, -0.55, -0.25, 0.8, 0.29, 0.42, 0.23, 0.29);
       }
     }
+  }
   }
   {
     const mesh = new THREE.InstancedMesh(
@@ -7249,16 +7495,23 @@ const windowMat = new THREE.MeshStandardMaterial({
   };
   for (let i = 0; i < 22; i++) {
     const side = rockRand() < 0.5 ? -1 : 1;
-    const sx = side * (2.1 + rockRand() * 1.6);
     const sz = -18 + rockRand() * 42;
+    const sx = mainPathX(sz) + side * (2.1 + rockRand() * 1.6);
     placeRock(sx, 0.12, sz, 0.22 + rockRand() * 0.3, 0.6);
+  }
+  // Rocks along the east path and in the east meadow.
+  for (let i = 0; i < 14; i++) {
+    const sx = 24.5 + rockRand() * 22;
+    const sz = -14 + rockRand() * 38;
+    if (distToEastPath(sx, sz) < 1.5) continue;
+    if (sx > 33.5 && sz > -8.5 && sz < 12.5) continue;
+    placeRock(sx, 0.12, sz, 0.22 + rockRand() * 0.32, 0.6);
   }
   for (let i = 0; i < 26; i++) {
     const side = rockRand();
     let sx: number, sz: number;
-    if (side < 0.45) { sx = -21.9 + rockRand() * 0.9; sz = -20 + rockRand() * 52; }
-    else if (side < 0.75) { sx = 23.6 + rockRand() * 0.9; sz = -20 + rockRand() * 52; }
-    else { sx = -20 + rockRand() * 42; sz = 33.7 + rockRand() * 0.9; }
+    if (side < 0.5) { sx = -21.9 + rockRand() * 0.9; sz = -20 + rockRand() * 52; }
+    else { sx = -20 + rockRand() * 66; sz = 33.7 + rockRand() * 0.9; }
     placeRock(sx, 0.05, sz, 0.18 + rockRand() * 0.34, 0.55);
   }
   // Riverbank shingle: hundreds of small flattened pebbles over
@@ -7268,7 +7521,7 @@ const windowMat = new THREE.MeshStandardMaterial({
   // sit 2-5cm proud, no colliders, and the ground insects that
   // live there （イボバッタ) pick their way between them.
   {
-    const pebbleCount = 980;
+    const pebbleCount = 1250;
     const pebbles = new THREE.InstancedMesh(
       rockGeometry(7.3, 1, 0),
       new THREE.MeshStandardMaterial({
@@ -7285,21 +7538,18 @@ const windowMat = new THREE.MeshStandardMaterial({
       // Shore-slope drop under bank pebbles, so they sit on the
       // sloping sand instead of floating over it (v0.7.5).
       let slopeDrop = 0;
-      if (i < 430) {
-        // Bare gravel south of the house, thinning toward the
-        // short-grass edge so the transition stays gradual.
-        pxPos = 13.9 + pebbleRand() * 9.1;
+      if (i < 700) {
+        // Bare gravel south of the house and east, thinning
+        // toward the short-grass edge so the transition stays
+        // gradual.
+        pxPos = 13.9 + pebbleRand() * 32;
         pzPos = 30.9 + Math.pow(pebbleRand(), 0.72) * 3.0;
-      } else if (i < 650) {
+      } else if (i < 920) {
         pxPos = -22.3 + pebbleRand() * 1.9;
         pzPos = -18 + pebbleRand() * 50;
         slopeDrop = shoreSlopeY(pxPos - GROUND.x0, pzPos, SHORE_PHASE.west);
-      } else if (i < 840) {
-        pxPos = 22.6 + pebbleRand() * 2.3;
-        pzPos = -18 + pebbleRand() * 50;
-        slopeDrop = shoreSlopeY(GROUND.x1 - pxPos, pzPos, SHORE_PHASE.east);
       } else {
-        pxPos = -19 + pebbleRand() * 32;
+        pxPos = -19 + pebbleRand() * 64;
         pzPos = 33.3 + pebbleRand() * 2.0;
         slopeDrop = shoreSlopeY(GROUND.z1 - pzPos, pxPos, SHORE_PHASE.south);
       }
@@ -7326,10 +7576,10 @@ const windowMat = new THREE.MeshStandardMaterial({
   }
   // Rocks and fallen logs in the mountain forest, so the deep
   // slope reads as 山林 underfoot, not just trees on a ramp.
-  for (let i = 0; i < 20; i++) {
-    let rx = -21 + rockRand() * 44;
-    if (Math.abs(rx) < 2) rx += rx < 0 ? -2.6 : 2.6;
+  for (let i = 0; i < 30; i++) {
+    let rx = -21 + rockRand() * 68;
     const rz = -33 + rockRand() * 13;
+    if (Math.abs(rx - mainPathX(rz)) < 2) rx += rx < 0 ? -2.6 : 2.6;
     const rockR = 0.35 + rockRand() * 0.55;
     placeRock(rx, 0.16, rz, rockR, 0.65);
     colliders.push({ x: rx, z: rz, r: rockR * 0.8 });
@@ -7370,10 +7620,10 @@ const windowMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
   });
   const logGeometries = [logGeometry(11), logGeometry(23), logGeometry(37)];
-  for (let i = 0; i < 6; i++) {
-    let lx = -19 + Math.random() * 40;
-    if (Math.abs(lx) < 3) lx += lx < 0 ? -4 : 4;
+  for (let i = 0; i < 9; i++) {
+    let lx = -19 + Math.random() * 64;
     const lz = -32.5 + Math.random() * 11;
+    if (Math.abs(lx - mainPathX(lz)) < 3) lx += lx < 0 ? -4 : 4;
     const log = new THREE.Mesh(
       logGeometries[i % logGeometries.length] as THREE.BufferGeometry,
       logMat,
@@ -7599,11 +7849,9 @@ const windowMat = new THREE.MeshStandardMaterial({
       // the mountain slope; further north they would root
       // inside the skirt face.
       [GROUND.x0 - 0.15, -16.5, 36.4, false, SHORE_PHASE.west, -1],
-      [GROUND.x1 + 0.15, -16.5, 36.4, false, SHORE_PHASE.east, 1],
-      [GROUND.z1 + 0.15, -23.8, 26.2, true, SHORE_PHASE.south, 1],
+      [GROUND.z1 + 0.15, -23.8, 50.2, true, SHORE_PHASE.south, 1],
       [-29.9, -26, 40, false, 1.3, -1],
-      [31.9, -26, 40, false, 4.2, 1],
-      [41.9, -34, 40, true, 2.6, 1],
+      [41.9, -34, 64, true, 2.6, 1],
     ];
     interface ReedSpot { x: number; z: number; s: number; rot: number }
     const spots: ReedSpot[] = [];
