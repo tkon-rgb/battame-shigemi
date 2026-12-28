@@ -53,7 +53,7 @@
 | アブラゼミ（*Graptopsaltria nigrofuscata*） | `src/assets/photos/aburazemi.jpg` | 写真：Alpsdake（Wikimedia Commons）／ CC BY-SA 3.0（縮小あり） | `src/assets/audio/aburazemi.mp3` | 録音：Timur Kalininsky（iNaturalist）／ CC BY 4.0（切り取り・フィルタ・音量調整あり） |
 | ミンミンゼミ（*Hyalessa maculaticollis*） | `src/assets/photos/minmin.jpg` | 写真：Alpsdake（Wikimedia Commons）／ CC BY-SA 4.0（縮小あり） | `src/assets/audio/minmin.mp3` | 録音：Σ64（Wikimedia Commons）／ CC BY 3.0（切り取り・音量調整あり） |
 | ヒグラシ（*Tanna japonensis*） | `src/assets/photos/higurashi.jpg` | 写真：Alpsdake（Wikimedia Commons）／ CC BY-SA 3.0（縮小あり） | `src/assets/audio/higurashi.mp3` | 録音：Σ64（Wikimedia Commons）／ CC BY 4.0（切り取り・フィルタ・音量調整あり） |
-| ツクツクボウシ（*Meimuna opalifera*） | `src/assets/photos/tsukutsuku.jpg` | 写真：Alpsdake（Wikimedia Commons）／ CC BY-SA 4.0（縮小あり） | `src/assets/audio/tsukutsuku.mp3` | 録音：Σ64（Wikimedia Commons）／ CC BY 3.0（切り取り・音量調整あり） |
+| ツクツクボウシ（*Meimuna opalifera*） | `src/assets/photos/tsukutsuku.jpg` | 写真：Alpsdake（Wikimedia Commons）／ CC BY-SA 4.0（縮小あり） | `src/assets/audio/tsukutsuku.mp3` | 録音：Σ64（Wikimedia Commons）／ CC BY 3.0（全長使用・形式変換・音量調整あり） |
 | ニイニイゼミ（*Platypleura kaempferi*） | `src/assets/photos/niinii.jpg` | 写真：Σ64（Wikimedia Commons）／ CC BY 3.0（切り取り・縮小あり） | `src/assets/audio/niinii.mp3` | 録音：Σ64（Wikimedia Commons）／ CC BY 3.0（切り取り・音量調整あり） |
 | クマゼミ（*Cryptotympana facialis*） | `src/assets/photos/kumazemi.jpg` | 写真：Syrio（Wikimedia Commons）／ CC BY-SA 4.0（縮小あり） | `src/assets/audio/kumazemi.mp3` | 録音：Peter R. Smytheman（iNaturalist・京都市）／ CC BY-NC 4.0（切り取り・フィルタ・音量調整あり） |
 

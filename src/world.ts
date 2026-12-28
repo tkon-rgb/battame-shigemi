@@ -201,9 +201,19 @@ export function inBlob(
  * itself blocks the view and the ツユムシ類 voices are the
  * clue. The transition across the east side runs meadow -> 藪
  * -> bamboo grove -> east forest.
+ * v0.8.5 grew it a little into the east meadow (player
+ * request): cx 40.3 -> 39.9, rx 3.2 -> 3.85, rz 7.0 -> 7.4,
+ * about 27% more ground. The growth is westward into the
+ * meadow plus a touch north/south; the east fringe barely
+ * moves (+0.3m) so it does not swallow more of the bamboo
+ * grove, and the west edge (x ~36.1) stays ~4.6m clear of
+ * the east path. The pond is unchanged and now sits deeper
+ * inside; entry restriction, reveal radius, perch surfaces
+ * and every scatter exclusion read this same blob, so they
+ * follow without further changes.
  */
 export const BUSH_AREA: BlobArea = {
-  cx: 40.3, cz: 2.0, rx: 3.2, rz: 7.0, p1: 1.3, p2: 4.1, p3: 2.2,
+  cx: 39.9, cz: 2.05, rx: 3.85, rz: 7.4, p1: 1.3, p2: 4.1, p3: 2.2,
 };
 export function inBushThicket(x: number, z: number, margin = 0): boolean {
   return inBlob(BUSH_AREA, x, z, margin);
@@ -1852,11 +1862,12 @@ function groundTexture(): THREE.CanvasTexture {
   // 藪 floor (v0.8.3) where the east crop field was: shaded,
   // damp earth under the vine tangle, darkest around the
   // pond. The foliage itself is 3D; this is what shows between.
-  softRect(36.9, -5.2, 43.7, 9.2, [48, 70, 38, 0.85], 1.8);
-  mottle(37.4, -4.6, 43.2, 8.6, 120, 0.6, 1.7, [
+  // The rect follows the v0.8.5 blob west/north/south.
+  softRect(35.7, -5.9, 44.0, 9.7, [48, 70, 38, 0.85], 1.8);
+  mottle(36.2, -5.3, 43.5, 9.1, 150, 0.6, 1.7, [
     [62, 88, 44, 0.24], [40, 60, 32, 0.24], [84, 84, 50, 0.16],
   ]);
-  strokes(37.2, -4.8, 43.4, 8.8, 1600, 0.1, 0.3, [
+  strokes(36.0, -5.5, 43.7, 9.3, 2000, 0.1, 0.3, [
     [96, 78, 46, 1], [70, 92, 50, 1], [80, 66, 42, 1],
   ], 0.3);
   // Pond mud rim inside the 藪.
@@ -2516,11 +2527,12 @@ const GRASS_ZONES: GrassZone[] = [
     // v0.8.4: with the shrub masses gone, this is half the
     // 藪's body — taller (0.8-1.35m, up through the kudzu
     // leaves) and denser, the way susuki and kin choke a real
-    // vine thicket.
+    // vine thicket. v0.8.5: rect and count follow the grown
+    // blob (950 -> 1150 keeps the density on 27% more ground).
     name: "bush thicket grass",
     kind: "weed",
-    count: 950,
-    x0: 37.0, x1: 43.6, z0: -5.2, z1: 9.2,
+    count: 1150,
+    x0: 35.9, x1: 44.0, z0: -5.8, z1: 9.7,
     height: [0.8, 1.35], width: [0.55, 0.8],
     hue: [0.235, 0.3], saturation: [0.32, 0.5], lightness: [0.62, 0.86],
     tilt: 0.11,
@@ -6387,11 +6399,14 @@ export function buildWorld(scene: THREE.Scene): World {
   // before (same centres, heights and radii), so the
   // ツユムシ類・カネタタキ・クサヒバリ that sing from inside
   // keep their places; only what the eye sees changed.
+  // v0.8.5: 150 -> 180 domes on the grown blob, so the leaf
+  // canopy keeps its density (and its opacity from inside)
+  // instead of thinning out over the extra ground.
   {
     const centers: {
       x: number; y: number; z: number; r: number; top: number;
     }[] = [];
-    for (let attempt = 0; attempt < 2600 && centers.length < 150; attempt++) {
+    for (let attempt = 0; attempt < 3400 && centers.length < 180; attempt++) {
       const x = BUSH_AREA.cx + (Math.random() * 2 - 1) * BUSH_AREA.rx * 1.05;
       const z = BUSH_AREA.cz + (Math.random() * 2 - 1) * BUSH_AREA.rz * 1.05;
       const nd = blobNormDist(BUSH_AREA, x, z);
@@ -6522,7 +6537,7 @@ export function buildWorld(scene: THREE.Scene): World {
     }
     // Vine stems snaking dome to dome over the canopy, half
     // buried in the leaf layer.
-    for (let i = 0; i < 160; i++) {
+    for (let i = 0; i < 190; i++) {
       const a = centers[Math.floor(Math.random() * centers.length)]!;
       const b = centers[Math.floor(Math.random() * centers.length)]!;
       if (Math.hypot(a.x - b.x, a.z - b.z) > 2.0) continue;
@@ -7307,11 +7322,33 @@ const windowMat = new THREE.MeshStandardMaterial({
   // Foundation plinth, a touch proud of the walls, with a
   // darker damp band at its foot (vertex colours via timber's
   // grey weathering read as concrete grain at this scale).
-  addHousePart(
-    timberGeometry(6.52, 0.38, 5.12, 4.2, "x", 0, [0.62, 0.6, 0.55]),
-    concreteMat,
-    0, 0.19, 0,
-  );
+  // v0.8.5: this used to be one solid 6.52x0.38x5.12 box
+  // filling the whole footprint, its top at y=0.38 — above
+  // the plank floor (0.056), the rug (0.084) and the entry
+  // mat (0.075). Overhead the shell fades via houseMats, so
+  // the real floor showed through the translucent concrete;
+  // in first person the shell is opaque and the player stood
+  // looking at a bare concrete slab instead of the floor
+  // (player report). The plinth is now a perimeter frame:
+  // same outer face and height outside, hollow inside, with
+  // its inner edge just clear of the floorboards (x +-3.12,
+  // z +-2.42), so both views see the same plank floor, rug
+  // and entry mat. It stays in houseMats, so the overhead
+  // fade is unchanged.
+  for (const cz of [-2.49, 2.49]) {
+    addHousePart(
+      timberGeometry(6.52, 0.38, 0.14, 4.2, "x", 0, [0.62, 0.6, 0.55]),
+      concreteMat,
+      0, 0.19, cz,
+    );
+  }
+  for (const cx of [-3.19, 3.19]) {
+    addHousePart(
+      timberGeometry(0.14, 0.38, 4.84, 4.9, "z", 0, [0.62, 0.6, 0.55]),
+      concreteMat,
+      cx, 0.19, 0,
+    );
+  }
   // Corner boards and the fascia band under the eaves.
   for (const cx of [-3.18, 3.18]) {
     for (const cz of [-2.48, 2.48]) {

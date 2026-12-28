@@ -87,3 +87,52 @@ export function nextAfterSleep(args: {
     fridayDelivery,
   };
 }
+
+/**
+ * The weekend is over (v0.8.5): Monday 6:00 has arrived
+ * without sleeping. Sunday night may run into the small
+ * hours of Monday — that is still the weekend outing — but
+ * from Monday morning the player has work, so collecting
+ * cannot continue into Monday/Tuesday the way staying up
+ * used to allow. Weekdays past Monday only occur in a save
+ * written before this rule (or a debug session, which the
+ * game exempts); they count as over too.
+ */
+export function isWeekendOver(weekday: Weekday, clockMin: number): boolean {
+  return weekday > 3 || (weekday === 3 && clockMin >= WAKE_MIN);
+}
+
+/**
+ * Where the forced weekend end lands, or null while the
+ * weekend is still running: the next Friday at 17:30, the
+ * same landing as sleeping on Sunday night — orders are
+ * delivered, and waking past the season end (Nov 10) wraps
+ * to the next summer's first Friday, exactly as
+ * nextAfterSleep does. (If the season ends at Sunday
+ * midnight, the game's midnight wrap fires first and this
+ * is never reached; a Monday that is itself Nov 10 wraps
+ * here instead.)
+ */
+export function nextAfterWeekendEnd(args: {
+  dayOfYear: number;
+  weekday: Weekday;
+  clockMin: number;
+}): SleepResult | null {
+  const { dayOfYear, weekday, clockMin } = args;
+  if (!isWeekendOver(weekday, clockMin)) return null;
+  const wakeDay = dayOfYear + (7 - weekday); // Mon -> Fri is +4
+  if (wakeDay > SEASON_END) {
+    return {
+      dayOfYear: SEASON_START,
+      weekday: 0,
+      clockMin: FRIDAY_START_MIN,
+      fridayDelivery: true,
+    };
+  }
+  return {
+    dayOfYear: wakeDay,
+    weekday: 0,
+    clockMin: FRIDAY_START_MIN,
+    fridayDelivery: true,
+  };
+}

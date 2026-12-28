@@ -26,6 +26,7 @@ import {
   SEASON_START,
   isWeekday,
   nextAfterSleep,
+  nextAfterWeekendEnd,
   type Weekday,
 } from "./calendar";
 
@@ -601,6 +602,23 @@ export interface SaveStore {
    *  the new progress. Throws 「まだ眠くない。21時以降に寝れます」 before 21:00 /
    *  after 6:00. */
   sleep(args: {
+    dayOfYear: number;
+    weekday: Weekday;
+    clockMin: number;
+  }): {
+    dayOfYear: number;
+    weekday: Weekday;
+    clockMin: number;
+    fridayDelivery: boolean;
+    delivered: string[];
+    wallet: Wallet;
+  };
+  /** Forced weekend end (v0.8.5): Monday 6:00 arrived without
+   *  sleeping, so the workdays are skipped to the next Friday
+   *  17:30 exactly as a Sunday-night sleep lands — orders
+   *  delivered to the doorstep box, progress saved. Throws
+   *  while the weekend is still running. */
+  endWeekend(args: {
     dayOfYear: number;
     weekday: Weekday;
     clockMin: number;
@@ -1190,6 +1208,21 @@ export function createSaveStore(storage: SaveStorage): SaveStore {
       const next = nextAfterSleep(args);
       if (!next) {
         throw new Error("まだ眠くない。21時以降に寝れます");
+      }
+      const save = load();
+      const { row: wallet } = ensureWallet(save);
+      const delivered = next.fridayDelivery ? arriveOrders(wallet) : [];
+      save.dayOfYear = next.dayOfYear;
+      save.weekday = next.weekday;
+      save.clockMin = next.clockMin;
+      persist(save);
+      return { ...next, delivered, wallet: walletView(wallet) };
+    },
+
+    endWeekend(args) {
+      const next = nextAfterWeekendEnd(args);
+      if (!next) {
+        throw new Error("まだ週末");
       }
       const save = load();
       const { row: wallet } = ensureWallet(save);

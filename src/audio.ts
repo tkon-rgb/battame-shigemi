@@ -550,7 +550,19 @@ export class AudioEngine {
   createVoice(id: SpeciesId): Voice | null {
     const buffer = this.buffers.get(id);
     if (!buffer || !this.ctx || !this.master) return null;
-    return new Voice(this.ctx, this.master, buffer);
+    // ツクツクボウシ (v0.8.5) sings the full 36s chorus —
+    // intro ジーー, the オーシンツクツク repeats, the
+    // ウィヨース turn and the closing ジーー — so it does
+    // not loop seamlessly like the continuous songs: each
+    // individual starts at a random point in the chorus
+    // and rests a few seconds between choruses, the way
+    // the real animal pauses before starting again. The
+    // random rest keeps the four singers from ever falling
+    // into unison. Approach/flee silencing is unchanged:
+    // the game drives the voice level to 0 as before.
+    const loopGap =
+      id === "tsukutsuku" ? ([3.5, 10.5] as const) : undefined;
+    return new Voice(this.ctx, this.master, buffer, loopGap);
   }
 
   /** Non-spatial playback for the zukan. Returns a stop function. */
@@ -614,6 +626,13 @@ export class AudioEngine {
    * a walk never loops one identical sample. Sneaking is
    * ~1/5 the level with a softer attack. Normal peaks stay
    * under the old 0.11 so the insect voices stay on top.
+   * v0.8.5 retuned dirt and gravel only (player report: both
+   * sounded wrong) — dirt is now a soft, low compression of
+   * earth with the bright grit taken off, and gravel is the
+   * midrange rub of small stones shifting under weight
+   * instead of a bright highpassed crunch. The other seven
+   * surfaces keep their v0.8.4 parameters exactly; the new
+   * optional spec fields default to the old shared values.
    */
   footstep(sneaking: boolean, surface: GroundSurface = "grass"): void {
     if (!this.ctx || !this.master) return;
@@ -632,10 +651,32 @@ export class AudioEngine {
       dur: number;
       attack: number;
       gain: number;
+      /** One-pole smoothing of the noise body (default 0.32);
+       *  smaller is darker and softer-edged. */
+      smooth?: number;
+      /** Body decay exponent (default 1.7); smaller tails off
+       *  more slowly, like earth giving under the foot. */
+      decayPow?: number;
       /** Optional low thump (oscillator pitch drop). */
-      thump?: { from: number; to: number; gain: number; dur: number };
+      thump?: {
+        from: number; to: number; gain: number; dur: number;
+        /** Rise time to peak (default 0.006, 0.02 sneaking). */
+        attack?: number;
+      };
       /** Optional grain scatter over the body. */
-      grains?: { count: number; freq: number; gain: number; spread: number };
+      grains?: {
+        count: number; freq: number; gain: number; spread: number;
+        /** Grain length range in seconds (default 0.018-0.048). */
+        dur?: readonly [number, number];
+        /** Grain bandpass Q (default 1.1); lower is less clicky. */
+        q?: number;
+        /** One-pole smoothing of the grain noise; omitted keeps
+         *  the raw white noise the other surfaces use. */
+        smooth?: number;
+        /** Cluster grains toward the weight transfer instead of
+         *  scattering them evenly over the spread. */
+        cluster?: boolean;
+      };
       /** Filter sweep end (water splash). */
       sweepTo?: number;
     }
@@ -646,12 +687,22 @@ export class AudioEngine {
         gain: 0.055,
         thump: { from: 190, to: 110, gain: 0.05, dur: 0.09 },
       },
-      // Packed dirt path: soft low thud, a little grit on top.
+      // Packed dirt path (v0.8.5): earth compressing, not a
+      // drum. The old 520Hz body over a 120->70Hz sine thump
+      // with 2.4kHz grit grains read as a hollow knock with
+      // sand sprinkled on it. Now the body sits lower and
+      // darker (340Hz, heavier smoothing, slower attack and
+      // tail), the thump is mostly weight (90->58Hz, quieter,
+      // slower rise), and what grit remains is a muffled
+      // scuff under the sole, not a sparkle on top.
       dirt: {
-        type: "lowpass", freq: 520, q: 0.7, dur: 0.13, attack: 0.006,
-        gain: 0.075,
-        thump: { from: 120, to: 70, gain: 0.035, dur: 0.08 },
-        grains: { count: 3, freq: 2400, gain: 0.008, spread: 0.05 },
+        type: "lowpass", freq: 340, q: 0.5, dur: 0.17, attack: 0.014,
+        gain: 0.095, smooth: 0.16, decayPow: 1.4,
+        thump: { from: 90, to: 58, gain: 0.02, dur: 0.11, attack: 0.012 },
+        grains: {
+          count: 2, freq: 850, gain: 0.0035, spread: 0.06,
+          dur: [0.03, 0.06], q: 0.7, smooth: 0.25, cluster: true,
+        },
       },
       // Grass: no thump, a soft rustle that swells and fades.
       grass: {
@@ -671,11 +722,23 @@ export class AudioEngine {
         gain: 0.07,
         thump: { from: 95, to: 55, gain: 0.04, dur: 0.12 },
       },
-      // Gravel: bright crunch of many small stones.
+      // Riverbank gravel / bare shingle (v0.8.5): small
+      // stones rolling and rubbing as the weight comes on.
+      // The old highpass at 1500Hz plus nine short 3.2kHz
+      // clicks was all top end — static, not stone. The body
+      // is now a midrange band (1050Hz) of shifting shingle
+      // over a faint packed-ground weight, and the grains
+      // are longer, lower, smoothed rubs clustered at the
+      // weight transfer, so the ear hears pebbles grinding
+      // past each other instead of sharp ticks.
       gravel: {
-        type: "highpass", freq: 1500, q: 0.7, dur: 0.16, attack: 0.005,
-        gain: 0.045,
-        grains: { count: 9, freq: 3200, gain: 0.016, spread: 0.11 },
+        type: "bandpass", freq: 1050, q: 0.55, dur: 0.19, attack: 0.01,
+        gain: 0.05, smooth: 0.22, decayPow: 1.5,
+        thump: { from: 88, to: 60, gain: 0.012, dur: 0.08, attack: 0.01 },
+        grains: {
+          count: 8, freq: 1750, gain: 0.009, spread: 0.14,
+          dur: [0.035, 0.075], q: 0.65, smooth: 0.3, cluster: true,
+        },
       },
       // Leaf litter: dry rustle-crunch, mid-high and papery.
       litter: {
@@ -713,11 +776,13 @@ export class AudioEngine {
     const data = buffer.getChannelData(0);
     const attackN = Math.max(1, spec.attack * (sneaking ? 2.2 : 1) * ctx.sampleRate);
     let smooth = 0;
+    const smoothCoef = spec.smooth ?? 0.32;
+    const decayPow = spec.decayPow ?? 1.7;
     for (let i = 0; i < data.length; i++) {
       const white = Math.random() * 2 - 1;
-      smooth += (white - smooth) * 0.32;
+      smooth += (white - smooth) * smoothCoef;
       const attack = Math.min(1, i / attackN);
-      const decay = Math.pow(1 - i / data.length, 1.7);
+      const decay = Math.pow(1 - i / data.length, decayPow);
       data[i] = smooth * 1.9 * attack * decay;
     }
     const source = ctx.createBufferSource();
@@ -750,7 +815,8 @@ export class AudioEngine {
       const thumpGain = ctx.createGain();
       thumpGain.gain.setValueAtTime(0, now);
       thumpGain.gain.linearRampToValueAtTime(
-        spec.thump.gain * level, now + (sneaking ? 0.02 : 0.006),
+        spec.thump.gain * level,
+        now + (sneaking ? 0.02 : (spec.thump.attack ?? 0.006)),
       );
       thumpGain.gain.exponentialRampToValueAtTime(
         0.0001, now + spec.thump.dur,
@@ -762,16 +828,33 @@ export class AudioEngine {
     }
 
     if (spec.grains) {
-      const { count, freq: grainFreq, gain: grainGain, spread } = spec.grains;
+      const {
+        count, freq: grainFreq, gain: grainGain, spread,
+        dur: grainDur, q: grainQ, smooth: grainSmooth, cluster,
+      } = spec.grains;
       for (let i = 0; i < count; i++) {
-        const at = now + Math.random() * spread * (sneaking ? 1.3 : 1);
-        const gDur = 0.018 + Math.random() * 0.03;
+        const spreadT = cluster
+          ? Math.pow(Math.random(), 1.5)
+          : Math.random();
+        const at = now + spreadT * spread * (sneaking ? 1.3 : 1);
+        const gDur = grainDur
+          ? grainDur[0] + Math.random() * (grainDur[1] - grainDur[0])
+          : 0.018 + Math.random() * 0.03;
         const gBuffer = ctx.createBuffer(
           1, Math.max(1, Math.floor(ctx.sampleRate * gDur)), ctx.sampleRate,
         );
         const gData = gBuffer.getChannelData(0);
+        let gSmooth = 0;
         for (let j = 0; j < gData.length; j++) {
-          gData[j] = (Math.random() * 2 - 1) *
+          const white = Math.random() * 2 - 1;
+          // Smoothed grains (dirt scuff, gravel rub) lose the
+          // white-noise click; the 1.7x makes up most of the
+          // level the smoothing takes away. Unsmoothed grains
+          // keep the exact old waveform.
+          const sample = grainSmooth === undefined
+            ? white
+            : (gSmooth += (white - gSmooth) * grainSmooth) * 1.7;
+          gData[j] = sample *
             Math.sin((Math.PI * j) / gData.length);
         }
         const gSource = ctx.createBufferSource();
@@ -779,7 +862,7 @@ export class AudioEngine {
         const gFilter = ctx.createBiquadFilter();
         gFilter.type = "bandpass";
         gFilter.frequency.value = grainFreq * (0.75 + Math.random() * 0.6);
-        gFilter.Q.value = 1.1;
+        gFilter.Q.value = grainQ ?? 1.1;
         const gGain = ctx.createGain();
         gGain.gain.value = grainGain * level * (0.6 + Math.random() * 0.8);
         gSource.connect(gFilter);
@@ -998,32 +1081,72 @@ export class AudioEngine {
 }
 
 export class Voice {
-  private source: AudioBufferSourceNode;
+  private source: AudioBufferSourceNode | null = null;
   private gain: GainNode;
   private panner: StereoPannerNode;
   private filter: BiquadFilterNode;
   private ctx: AudioContext;
+  private buffer: AudioBuffer;
+  /** Rest between choruses in seconds [min, max], or
+   *  undefined for the seamless loop every other species
+   *  uses (ツクツクボウシ's full chorus, v0.8.5). */
+  private loopGap: readonly [number, number] | undefined;
+  private restartTimer: number | undefined = undefined;
   private stopped = false;
   /** Singing envelope, eased toward the target each update. */
   level = 0;
 
-  constructor(ctx: AudioContext, destination: GainNode, buffer: AudioBuffer) {
+  constructor(
+    ctx: AudioContext,
+    destination: GainNode,
+    buffer: AudioBuffer,
+    loopGap?: readonly [number, number],
+  ) {
     this.ctx = ctx;
-    this.source = ctx.createBufferSource();
-    this.source.buffer = buffer;
-    this.source.loop = true;
+    this.buffer = buffer;
+    this.loopGap = loopGap;
     this.filter = ctx.createBiquadFilter();
     this.filter.type = "lowpass";
     this.filter.frequency.value = 16000;
     this.gain = ctx.createGain();
     this.gain.gain.value = 0;
     this.panner = ctx.createStereoPanner();
-    this.source.connect(this.filter);
     this.filter.connect(this.gain);
     this.gain.connect(this.panner);
     this.panner.connect(destination);
-    // Random loop offset so individuals of a species don't sing in unison.
-    this.source.start(0, Math.random() * buffer.duration);
+    // Random start offset so individuals of a species don't
+    // sing in unison — for the 36s ツクツクボウシ chorus
+    // this also means each singer is at a different point
+    // of the song (intro, repeats, ウィヨース, closing).
+    this.startSegment(Math.random() * buffer.duration);
+  }
+
+  private startSegment(offset: number): void {
+    if (this.stopped) return;
+    const source = this.ctx.createBufferSource();
+    source.buffer = this.buffer;
+    source.loop = this.loopGap === undefined;
+    source.connect(this.filter);
+    this.source = source;
+    if (this.loopGap !== undefined) {
+      const [gapMin, gapMax] = this.loopGap;
+      source.onended = () => {
+        if (this.stopped || this.source !== source) return;
+        this.source = null;
+        // Rest, then sing the chorus again from its intro.
+        // The gap is re-rolled every cycle, so two singers
+        // that happen to align drift apart again. The gain
+        // envelope is untouched: if the player is close
+        // enough to have silenced this individual, the
+        // restart is just as silent as the chorus was.
+        const gap = gapMin + Math.random() * (gapMax - gapMin);
+        this.restartTimer = window.setTimeout(
+          () => this.startSegment(0),
+          gap * 1000,
+        );
+      };
+    }
+    source.start(0, offset);
   }
 
   /**
@@ -1053,15 +1176,19 @@ export class Voice {
   stop(): void {
     if (this.stopped) return;
     this.stopped = true;
+    window.clearTimeout(this.restartTimer);
+    const source = this.source;
+    this.source = null;
     const now = this.ctx.currentTime;
     this.gain.gain.setTargetAtTime(0, now, 0.05);
     window.setTimeout(() => {
+      if (!source) return;
       try {
-        this.source.stop();
+        source.stop();
       } catch {
         /* already stopped */
       }
-      this.source.disconnect();
+      source.disconnect();
     }, 300);
   }
 }

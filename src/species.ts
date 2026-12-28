@@ -453,6 +453,47 @@ export function activeWindows(
 }
 
 /**
+ * How strongly one individual sings at `clockMin`, 0..1
+ * (v0.8.5). The species' windows above are unchanged; what
+ * changed is that the whole chorus no longer switches on
+ * and off in the same game minute. Each individual carries
+ * its own offset (minutes, rolled at spawn, roughly +-20)
+ * shifting both edges of its window, and its own fade
+ * length (roughly 14-26 game minutes, about 30-60 real
+ * seconds at the clock's pace) over which its voice eases
+ * in and out, centred on the shifted edge. So at dusk the
+ * first エンマコオロギ starts faintly a little before the
+ * nominal start, its neighbours join one by one, and the
+ * クマゼミ chorus thins out individual by individual
+ * around 11:30 instead of stopping as one. Presence,
+ * catchability and alert/flee behaviour still follow the
+ * unshifted species window (isActive in game.ts) — only
+ * the voice level uses this factor.
+ */
+export function songFadeFactor(
+  windows: readonly (readonly [number, number])[],
+  clockMin: number,
+  offsetMin: number,
+  fadeMin: number,
+): number {
+  const smooth = (t: number) => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  };
+  let best = 0;
+  for (const [from, to] of windows) {
+    // Windows may run past midnight (to > 1440); the small
+    // hours match against clock+1440 as well, as in isActive.
+    for (const t of [clockMin, clockMin + 1440]) {
+      const fadeIn = smooth((t - (from + offsetMin)) / fadeMin + 0.5);
+      const fadeOut = smooth(((to + offsetMin) - t) / fadeMin + 0.5);
+      best = Math.max(best, Math.min(fadeIn, fadeOut));
+    }
+  }
+  return best;
+}
+
+/**
  * When a species is out and singing, in the player's words, for the
  * zukan. A species that is not singing at the current hour has to
  * say when it does come out, or its absence reads as a bug
@@ -2048,7 +2089,7 @@ export const SPECIES: Species[] = [
     voiceTail: 0.12,
     audioUrl: tsukutsukuAudio,
     credit:
-      "録音：Σ64（Wikimedia Commons）／ CC BY 3.0（切り取り・音量調整あり）",
+      "録音：Σ64（Wikimedia Commons）／ CC BY 3.0（全長使用・形式変換・音量調整あり）",
     photoUrl: tsukutsukuPhoto,
     photoCredit: "写真：Alpsdake（Wikimedia Commons）／ CC BY-SA 4.0（縮小あり）",
     colors: { body: "#6e7a6a", wing: "#c8ccc0", accent: "#3a3a34" },

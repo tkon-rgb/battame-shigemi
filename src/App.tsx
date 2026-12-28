@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.8.4";
+const APP_VERSION = "0.8.5";
 
 
 /**
@@ -186,6 +186,10 @@ export function App() {
   const [sleepFade, setSleepFade] = useState(false);
   const [sleepFading, setSleepFading] = useState(false);
   const sleepFadingRef = useRef(false);
+  // Monday-6:00 forced weekend end: the game event lands
+  // here; the handler itself is assigned below, once the
+  // sleep fade it reuses exists.
+  const weekendEndRef = useRef<(() => void) | null>(null);
   const queryClient = useQueryClient();
 
   const capturesQuery = useQuery({
@@ -394,6 +398,33 @@ export function App() {
     },
   });
 
+  // Forced weekend end (Monday 6:00 without sleeping): the
+  // save layer skips the workdays to Friday 17:30 with
+  // deliveries, same landing as a Sunday-night sleep; the
+  // player steps out at the doorstep instead of waking by
+  // the bed.
+  const weekendEndMutation = useMutation({
+    mutationFn: (args: {
+      dayOfYear: number;
+      weekday: Weekday;
+      clockMin: number;
+    }) => api.endWeekend(args),
+    onSuccess: (result) => {
+      queryClient.setQueryData(["wallet"], { wallet: result.wallet });
+      void queryClient.invalidateQueries({ queryKey: ["cage"] });
+      setWeekday(result.weekday);
+      weekdayRef.current = result.weekday;
+      setDayOfYear(result.dayOfYear);
+      dayOfYearRef.current = result.dayOfYear;
+      setSavedClockMin(result.clockMin);
+      lastSavedClockRef.current = result.clockMin;
+      gameRef.current?.applySleep(result, true);
+    },
+    onError: (error) => {
+      showMessage(error instanceof Error ? error.message : "まだ週末");
+    },
+  });
+
   // Restore the saved season date and time once loaded.
   const savedDay = progressQuery.data?.dayOfYear;
   const savedProgressClock = progressQuery.data?.clockMin;
@@ -557,6 +588,9 @@ export function App() {
         setContextAlt(alt);
         setIndoor(isIndoor);
         setRecordAvailable(action === "zukan" || alt === "zukan");
+      },
+      onWeekendEnd: () => {
+        weekendEndRef.current?.();
       },
       onCageTick: () => {
         // Cage predation gives no advance warning and no badge:
@@ -795,6 +829,15 @@ export function App() {
     window.clearTimeout(titlePressTimer.current);
   };
 
+  // Tell the game when a picker debug session is running,
+  // so the Monday-6:00 weekend end does not fire while time
+  // is being advanced freely. pickerDebug only flips after
+  // the save layer has restored the real save on the way
+  // out, so the game never sees the debug clock unguarded.
+  useEffect(() => {
+    gameRef.current?.setDebugSession(pickerDebug);
+  }, [pickerDebug]);
+
   const startOption = START_OPTIONS[startChoice] ?? START_OPTIONS[2];
 
   /** 朝・昼・夕方・夜の4択 (the outing screen). */
@@ -907,7 +950,10 @@ export function App() {
    * Input is blocked throughout: the overlay swallows pointers
    * and the world is paused, so keys/joystick do nothing.
    */
-  const startSleep = async (game: Game) => {
+  const runSleepFade = async (
+    game: Game,
+    advance: () => Promise<void>,
+  ) => {
     if (sleepFadingRef.current) return;
     sleepFadingRef.current = true;
     setSleepFading(true);
@@ -919,7 +965,7 @@ export function App() {
     setSleepFade(true);
     await new Promise((r) => window.setTimeout(r, 1050));
     try {
-      await sleepMutation.mutateAsync(game.calendarState);
+      await advance();
     } catch {
       // onError already showed the message; just fade back in.
     }
@@ -928,6 +974,23 @@ export function App() {
     setSleepFading(false);
     sleepFadingRef.current = false;
     if (!catchResult) game.setPaused(false);
+  };
+
+  const startSleep = (game: Game) =>
+    runSleepFade(game, async () => {
+      await sleepMutation.mutateAsync(game.calendarState);
+    });
+
+  // Monday 6:00 without sleeping: same fade, workdays
+  // skipped to Friday evening, one short line as the light
+  // comes back (the toast's usual 6.4s).
+  weekendEndRef.current = () => {
+    const game = gameRef.current;
+    if (!game) return;
+    void runSleepFade(game, async () => {
+      await weekendEndMutation.mutateAsync(game.calendarState);
+      showMessage("月曜だ。仕事に行こう");
+    });
   };
 
   /** Run the contextual action (button or E key). */

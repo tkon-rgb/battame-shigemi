@@ -3,6 +3,7 @@ import { AudioEngine, type Voice } from "./audio";
 import {
 SHAKE_PERCH,
 activeWindows,
+songFadeFactor,
 SPECIES,
 rollMorph,
 seasonCount,
@@ -42,6 +43,7 @@ import {
   SEASON_START as CAL_SEASON_START,
   WEEKDAY_LABELS,
   canSleep,
+  isWeekendOver,
   type Weekday,
 } from "./calendar";
 
@@ -109,6 +111,12 @@ export interface GameEvents {
    *  skip, or the clock rolling past Thursday midnight. Pending
    *  net-shop orders arrive in the doorstep box, unopened. */
   onFridayDelivery: () => void;
+  /** Monday 6:00 arrived without sleeping (v0.8.5): the
+   *  weekend is forcibly over. The App runs the sleep fade,
+   *  skips the workdays to Friday 17:30 through the save
+   *  layer (deliveries included) and lands the player at
+   *  the doorstep. Never fires in a debug session. */
+  onWeekendEnd: () => void;
   /**
    * The contextual action to offer above the catch button:
    * entering the house wins over tree/stone outdoors; indoors the
@@ -609,6 +617,13 @@ interface Insect {
   transitionTimer: number;
   /** Land back into camouflage (dawn return to daytime habitat). */
   landHidden: boolean;
+  /** This individual's shift of its singing window edges, in
+   *  game minutes (v0.8.5): the chorus fades in/out one
+   *  singer at a time instead of switching as a species. */
+  songOffsetMin: number;
+  /** How long this individual's voice takes to fade in/out
+   *  at the window edges, in game minutes (v0.8.5). */
+  songFadeMin: number;
 }
 
 function clockLabel(minutes: number): string {
@@ -823,6 +838,13 @@ export class Game {
   private announceCooldowns = new Map<string, number>();
   /** Sound-position debug: one fixed, always-singing insect. */
   private debug = false;
+  /** Picker debug session (title long-press): time may be
+   *  advanced freely, so the Monday-6:00 weekend end does
+   *  not fire. The App owns the session and tells the game. */
+  private debugSession = false;
+  /** The weekend end has fired and not yet landed (the App
+   *  is fading); stops the check re-firing every frame. */
+  private weekendEndFired = false;
   private lastDebugEmit = 0;
   private resizeObserver: ResizeObserver;
   private events: GameEvents;
@@ -1070,6 +1092,34 @@ export class Game {
     this.emitClock(true);
   }
 
+  /** Picker debug session on/off (title long-press). While
+   *  it runs, time advances freely and the Monday-6:00
+   *  weekend end stays out of the way. */
+  setDebugSession(active: boolean): void {
+    this.debugSession = active;
+  }
+
+  /**
+   * Monday 6:00 without sleeping ends the weekend (v0.8.5).
+   * Checked every frame and after time skips, so it also
+   * catches a save written before the rule (already Monday
+   * daytime) and a debug session ending back on such a
+   * save. Deferred while the catch sequence plays, so a
+   * catch at dawn on Monday still lands its card first;
+   * the App pauses the world and fades as soon as this
+   * fires, so the clock cannot run on into the workdays.
+   */
+  private checkWeekendEnd(): void {
+    if (!this.running || this.debug || this.debugSession) return;
+    if (!isWeekendOver(this.weekday, this.clockMin)) {
+      this.weekendEndFired = false;
+      return;
+    }
+    if (this.weekendEndFired || this.catchSeq) return;
+    this.weekendEndFired = true;
+    this.events.onWeekendEnd();
+  }
+
   get isIndoor(): boolean {
     return this.indoor;
   }
@@ -1137,23 +1187,40 @@ export class Game {
     return true;
   }
 
-  /** Wake up beside the bed after a save-layer sleep. */
-  applySleep(result: {
-    dayOfYear: number;
-    weekday: Weekday;
-    clockMin: number;
-    fridayDelivery: boolean;
-    delivered: string[];
-  }): void {
+  /**
+   * Land after a save-layer calendar advance. Sleeping wakes
+   * beside the bed; the forced weekend end (atDoorstep)
+   * lands at the doorstep on Friday evening instead, like
+   * advanceWeek and the season wrap — the player went to
+   * work all week and steps out of the front door again.
+   */
+  applySleep(
+    result: {
+      dayOfYear: number;
+      weekday: Weekday;
+      clockMin: number;
+      fridayDelivery: boolean;
+      delivered: string[];
+    },
+    atDoorstep = false,
+  ): void {
     const before = this.dayOfYear;
     this.dayOfYear = result.dayOfYear;
     this.weekday = result.weekday;
     this.clockMin = result.clockMin;
-    this.indoor = true;
-    this.playerPos.set(HOUSE.bedside.x, 0, HOUSE.bedside.z);
+    this.weekendEndFired = false;
+    if (atDoorstep) {
+      this.indoor = false;
+      this.playerPos.set(DOORSTEP.x, 0, DOORSTEP.z);
+      this.facing = DOOR_FACING;
+      this.lookYaw = DOOR_FACING;
+    } else {
+      this.indoor = true;
+      this.playerPos.set(HOUSE.bedside.x, 0, HOUSE.bedside.z);
+      this.facing = Math.PI / 2; // east, away from the bed
+      this.lookYaw = Math.PI / 2;
+    }
     this.playerVel.set(0, 0, 0);
-    this.facing = Math.PI / 2; // east, away from the bed
-    this.lookYaw = Math.PI / 2;
     this.lookPitch = -0.06;
     this.swingT = -1;
     this.swingCooldown = 0;
@@ -1359,6 +1426,7 @@ export class Game {
     this.advanceClock(minutes);
     this.updateEnvironment(0);
     this.updateHeadlamp();
+    this.checkWeekendEnd();
   }
 
   /**
@@ -1850,6 +1918,14 @@ export class Game {
       hideAmt: 0,
       transitionTimer: 0,
       landHidden: false,
+      // Rolled once per individual: +-20 game minutes of
+      // stagger at each window edge, fading over 14-26 game
+      // minutes (about 30-60 real seconds). A triangular
+      // roll keeps most singers near the species' nominal
+      // edge, with a few early and late ones either side.
+      songOffsetMin:
+        (Math.random() + Math.random() - 1) * 20,
+      songFadeMin: 14 + Math.random() * 12,
     };
     this.placeInsect(insect);
     setModelOpacity(insect.model, 0);
@@ -2177,6 +2253,7 @@ export class Game {
     if (!this.debug) {
       this.advanceClock(wdt * CLOCK_MIN_PER_SEC);
     }
+    this.checkWeekendEnd();
     this.updateEnvironment(wdt);
     this.updatePlayer(wdt);
     this.updateInsects(wdt);
@@ -3271,6 +3348,29 @@ export class Game {
   }
 
   /**
+   * This individual's voice level factor at the singing
+   * window edges (v0.8.5): its own offset and fade length
+   * over the species' unchanged windows, so the chorus
+   * gathers and thins one singer at a time. Only the voice
+   * uses this; isActive/isPresent above still decide
+   * presence, catchability and alert/flee reactions, so
+   * approaching still silences or flushes exactly as before.
+   */
+  private songFade(insect: Insect): number {
+    return songFadeFactor(
+      activeWindows(
+        insect.species,
+        sunriseMin(this.dayOfYear),
+        sunsetMin(this.dayOfYear),
+        this.dayOfYear,
+      ),
+      this.clockMin,
+      insect.songOffsetMin,
+      insect.songFadeMin,
+    );
+  }
+
+  /**
    * Encounterable right now: visible up close, catchable, and
    * reactive to approach. Cicadas sit on the trunk all day — only
    * the voice follows the singing window — so they are always
@@ -3656,14 +3756,21 @@ export class Game {
     const sp = insect.species;
     const to = insect.pos.clone().sub(this.playerPos);
     const dist = Math.hypot(to.x, to.z);
+    // The individual's staggered fade at the window edges
+    // (v0.8.5) replaces the species-wide on/off switch for
+    // the voice; an early singer can be faintly audible a
+    // few game minutes before the nominal start, and a late
+    // one trails off after the nominal end.
+    const fade = this.songFade(insect);
     const singing =
       !this.indoor &&
-      this.isActive(sp) &&
+      fade > 0.001 &&
       insect.state === "idle" &&
       dist < sp.voiceRange;
     if (
       announce &&
       singing &&
+      fade > 0.35 &&
       this.heightAboveGround(insect) > SHAKE_PERCH &&
       dist < 10
     ) {
@@ -3681,7 +3788,7 @@ export class Game {
     let pan = 0;
     let cutoff = 16000;
     if (singing) {
-      volume = voiceVolume(sp, dist);
+      volume = voiceVolume(sp, dist) * fade;
       // Overhead, pan is screen-relative, deliberately NOT based
       // on the player character's facing: the camera always looks
       // north (-z), so an insect on the left of the screen sings

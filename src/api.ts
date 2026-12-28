@@ -39,6 +39,8 @@ export const api = {
     store.openDelivery(),
   sleep: async (args: Parameters<SaveStore["sleep"]>[0]) =>
     store.sleep(args),
+  endWeekend: async (args: Parameters<SaveStore["endWeekend"]>[0]) =>
+    store.endWeekend(args),
   debugSetOwnership: async (
     args: Parameters<SaveStore["debugSetOwnership"]>[0],
   ) => store.debugSetOwnership(args),
