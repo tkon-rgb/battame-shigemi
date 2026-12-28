@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.8.2";
+const APP_VERSION = "0.8.3";
 
 
 /**
@@ -229,6 +229,7 @@ export function App() {
     gameRef.current?.setEquipment({
       gloves: wallet.items.gloves,
       boots: wallet.items.boots,
+      bushwear: wallet.items.bushwear,
       headlamp: wallet.items.headlamp,
     });
     gameRef.current?.setDeliveryBox(wallet.delivered.length > 0);
@@ -584,6 +585,7 @@ export function App() {
       game.setEquipment({
         gloves: walletRef.current.items.gloves,
         boots: walletRef.current.items.boots,
+        bushwear: walletRef.current.items.bushwear,
         headlamp: walletRef.current.items.headlamp,
       });
       game.setDeliveryBox(walletRef.current.delivered.length > 0);
@@ -692,6 +694,7 @@ export function App() {
       gameRef.current?.setEquipment({
         gloves: walletRef.current.items.gloves,
         boots: walletRef.current.items.boots,
+        bushwear: walletRef.current.items.bushwear,
         headlamp: walletRef.current.items.headlamp,
       });
     }
@@ -1485,7 +1488,7 @@ export function App() {
                 <li>・セミは幹で鳴き続ける。近づきすぎると飛ぶ。届く高さの個体を狙う</li>
                 <li>・鳴かないバッタは歩いて飛び出させ、着地先へそっと近づく。夜は植物の上で休む</li>
                 <li>・木の上の声は「木を揺らす」。石・倒木は手袋でめくれる</li>
-                <li>・水田と川辺は長靴、夜はヘッドライトがあると探しやすい</li>
+                <li>・水田と川辺は長靴、東の藪は藪漕ぎウェア。夜はヘッドライトがあると探しやすい</li>
                 <li>・ヘッドホン推奨。立ち止まるとよく聞こえる。横向きでも左右が分かりやすい</li>
               </ul>
               <h3

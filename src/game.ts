@@ -11,8 +11,12 @@ type Species,
 type SpeciesId,
 } from "./species";
 import {
+BUSH_AREA,
 HOUSE,
 PLAY,
+blobNormDist,
+inBushThicket,
+inPond,
 isInHouse,
 isWetHabitat,
 WET_AREAS,
@@ -73,6 +77,8 @@ export type ContextAction =
 export interface FieldEquipment {
   gloves: boolean;
   boots: boolean;
+  /** 藪漕ぎウェア: enter the 藪 on the old east field (v0.8.3). */
+  bushwear: boolean;
   headlamp: boolean;
 }
 
@@ -759,6 +765,7 @@ export class Game {
   private equipment: FieldEquipment = {
     gloves: false,
     boots: false,
+    bushwear: false,
     headlamp: false,
   };
   /** An unopened delivery box is waiting by the door. */
@@ -2606,7 +2613,8 @@ export class Game {
           }
         }
       }
-      // Wet ground (paddy plots, river shallows) needs boots.
+      // Wet ground (paddy plots, the 藪 pond, river shallows)
+      // needs boots.
       if (!this.indoor && !this.equipment.boots) {
         for (const a of WET_AREAS) {
           const { x, z } = this.playerPos;
@@ -2620,6 +2628,33 @@ export class Game {
             else if (m === right) this.playerPos.x = a.x1;
             else if (m === north) this.playerPos.z = a.z0;
             else this.playerPos.z = a.z1;
+            if (inPond(x, z, 0.3) && this.running) {
+              this.announceRepeat(
+                "pond-boots",
+                "池に入るには長靴がいる",
+                6000,
+              );
+            }
+          }
+        }
+      }
+      // The 藪 (v0.8.3) needs the 藪漕ぎウェア: without it the
+      // tangled shrubs push the player back to the blob's edge.
+      // With it there is no collider inside — the foliage itself
+      // blocks the view, and the net still swings.
+      if (!this.indoor && !this.equipment.bushwear) {
+        const { x, z } = this.playerPos;
+        const nd = blobNormDist(BUSH_AREA, x, z);
+        if (nd < 1 && nd > 1e-6) {
+          const scale = 1 / nd;
+          this.playerPos.x = BUSH_AREA.cx + (x - BUSH_AREA.cx) * scale;
+          this.playerPos.z = BUSH_AREA.cz + (z - BUSH_AREA.cz) * scale;
+          if (this.running) {
+            this.announceRepeat(
+              "bushwear-needed",
+              "藪に入るには藪漕ぎウェアがいる",
+              6000,
+            );
           }
         }
       }
@@ -4093,8 +4128,14 @@ export class Game {
             }
           }
         } else {
+          // Inside the 藪 the foliage hides the singer until the
+          // player is almost on top of it: the voice is the clue
+          // (v0.8.3). Flushed insects above stay visible.
+          const revealRadius = inBushThicket(insect.pos.x, insect.pos.z)
+            ? Math.min(sp.revealRadius, 1.55)
+            : sp.revealRadius;
           revealTarget = THREE.MathUtils.clamp(
-            (sp.revealRadius - dist) / Math.max(0.6, sp.revealRadius - 1.45),
+            (revealRadius - dist) / Math.max(0.6, revealRadius - 1.45),
             0,
             1,
           );

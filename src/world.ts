@@ -113,7 +113,6 @@ export const DOOR_PATH: readonly (readonly [number, number])[] = [
 export const CROSS_PATHS: readonly (readonly (readonly [number, number])[])[] = [
   [[12.1, -4.5], [23.4, -4.5]],
   [[12.1, 3.4], [23.4, 3.4]],
-  [[37.6, 2.2], [46.1, 2.2]],
 ];
 /**
  * Is (x, z) clear of every dirt path, allowing `clearance`
@@ -136,21 +135,186 @@ export function clearOfPaths(x: number, z: number, clearance: number): boolean {
 }
 
 /**
- * The two crop fields. The east field (v0.8.0) shrank in v0.8.2
- * — at 12.5x19.6m it rivalled the old field and the pair read as
- * too much of the map; it is now 8.6x14.8m (about half), and the
- * ground it gave back is east meadow to the west/north and east
- * grass to the south. Random placement (trees, bushes, rocks,
- * logs, susuki) must stay out of both fields: a tree and flip
- * stones stood in the rows (2026-12-28 player report).
+ * The crop field east of the hedge. The east field that stood at
+ * x 37.6..46.2, z -5.2..9.6 is gone in v0.8.3: its ground is now
+ * the 藪 (bush thicket, below), so only the west field remains
+ * and random placement must stay out of its rows.
  */
 export const WEST_FIELD = { x0: 11.75, x1: 23.75, z0: -13.25, z1: 11.25 };
-export const EAST_FIELD = { x0: 37.6, x1: 46.2, z0: -5.2, z1: 9.6 };
 export function inCropField(x: number, z: number, margin = 0): boolean {
-  return [WEST_FIELD, EAST_FIELD].some(
+  const f = WEST_FIELD;
+  return (
+    x > f.x0 - margin && x < f.x1 + margin &&
+    z > f.z0 - margin && z < f.z1 + margin
+  );
+}
+
+/**
+ * An irregular blob of ground (v0.8.3): an ellipse whose edge
+ * wobbles with direction, so the 藪 and the relocated bamboo
+ * grove read as grown colonies, not ruled rectangles. The same
+ * edge drives the vegetation scatter, the insect perches and
+ * the player's push-out, so what the eye sees is what blocks.
+ */
+export interface BlobArea {
+  cx: number;
+  cz: number;
+  rx: number;
+  rz: number;
+  /** Wobble phases for the edge harmonics. */
+  p1: number;
+  p2: number;
+  p3: number;
+}
+
+/** Normalised distance to a blob's edge: < 1 inside, 1 on it. */
+export function blobNormDist(area: BlobArea, x: number, z: number): number {
+  const dx = (x - area.cx) / area.rx;
+  const dz = (z - area.cz) / area.rz;
+  const nd = Math.hypot(dx, dz);
+  if (nd < 1e-6) return 0;
+  const a = Math.atan2(dz, dx);
+  const edge =
+    1 +
+    0.1 * Math.sin(3 * a + area.p1) +
+    0.07 * Math.sin(5 * a + area.p2) +
+    0.04 * Math.sin(8 * a + area.p3);
+  return nd / edge;
+}
+
+export function inBlob(
+  area: BlobArea,
+  x: number,
+  z: number,
+  margin = 0,
+): boolean {
+  return blobNormDist(area, x, z) < 1 + margin / ((area.rx + area.rz) / 2);
+}
+
+/**
+ * The 藪 (v0.8.3) on the old east field's ground: low shrubs,
+ * vines and tall grass tangled 1-1.5m high, opaque from outside.
+ * Entering needs the 藪漕ぎウェア (the game pushes the player
+ * back to this edge without it); inside, the foliage itself
+ * blocks the view and the ツユムシ類 voices are the clue. The
+ * transition across the east side runs meadow -> 藪 -> bamboo
+ * grove -> east forest.
+ */
+export const BUSH_AREA: BlobArea = {
+  cx: 40.3, cz: 2.0, rx: 3.2, rz: 7.0, p1: 1.3, p2: 4.1, p3: 2.2,
+};
+export function inBushThicket(x: number, z: number, margin = 0): boolean {
+  return inBlob(BUSH_AREA, x, z, margin);
+}
+
+/**
+ * The small pond inside the 藪 (v0.8.3): wet ground for the
+ * waterside species, wadeable only with 長靴 like the paddy.
+ * Enlarged the same version from 3.0x2.2m to 4.1x3.5m — the
+ * first cut was a puddle the reeds swallowed; this is a
+ * sheet of water you can read as a pond through the foliage,
+ * still well inside the 藪 blob with a muddy margin all round.
+ */
+export const POND = { cx: 39.9, cz: 3.6, rx: 2.05, rz: 1.75 };
+export function inPond(x: number, z: number, margin = 0): boolean {
+  const dx = (x - POND.cx) / (POND.rx + margin);
+  const dz = (z - POND.cz) / (POND.rz + margin);
+  return dx * dx + dz * dz < 1;
+}
+
+/**
+ * The bamboo grove (v0.8.3), moved from the southwest river
+ * bend to the south side of the east forest, east of the 藪:
+ * an irregular colony, not the old narrow rectangle. Widened
+ * the same version after the first cut read as a thin strip
+ * tucked behind the 藪 — it now runs from the 藪's east fringe
+ * to the closing tree row and from the northeast forest block
+ * to the southeast patch, so the 藪 -> bamboo -> forest
+ * transition has real depth.
+ * ササキリ・ホシササキリ (and the single マツムシ) perch on its
+ * sasa tufts.
+ */
+export const BAMBOO_AREA: BlobArea = {
+  cx: 45.2, cz: 1.3, rx: 3.0, rz: 8.0, p1: 3.7, p2: 0.6, p3: 5.0,
+};
+export function inBambooGrove(x: number, z: number, margin = 0): boolean {
+  return inBlob(BAMBOO_AREA, x, z, margin);
+}
+
+/**
+ * The paddy (v0.8.3): four plots in a two-by-two terrace.
+ * The first cut stacked two small plots north of the old
+ * southern pair with a grass gap between, so the whole read
+ * as two unrelated pairs hugging the river corner; the plots
+ * are now near-equal in area, share one cross of levees, and
+ * their outer edges step only slightly, the way a real
+ * 谷戸 paddy is levelled into one block. Levees between and
+ * around them stay walkable; the water inside needs 長靴.
+ * Plot edges are drawn wavy (levee polylines in buildWorld);
+ * these rects are the wet/habitat definition the game and
+ * the anchors share.
+ *
+ * The plots are real terraces, not four squares painted on
+ * flat ground: `level` is each plot's mud height, stepping
+ * down from the northeast plot (fed by the irrigation
+ * channel along the north edge) through the northwest and
+ * southeast plots to the southwest plot, which drains back
+ * to the river — the ground falls toward the river corner
+ * the way a 谷戸 paddy does. terrainHeight carries the
+ * steps, the levee crests and the channel banks, so the
+ * player, the insects and every anchor stand on the same
+ * stepped ground the eye sees.
+ */
+export const PADDY_PLOTS: readonly {
+  x0: number; x1: number; z0: number; z1: number;
+  /** Mud height of this terrace step (water sits 3cm over it). */
+  level: number;
+}[] = [
+  { x0: -20.2, x1: -14.8, z0: 14.9, z1: 21.8, level: 0.22 }, // northwest, on the old grove
+  { x0: -14.0, x1: -8.8, z0: 15.4, z1: 22.1, level: 0.44 }, // northeast, the top step
+  { x0: -20.0, x1: -14.6, z0: 22.7, z1: 29.8, level: 0 }, // southwest, the bottom step
+  { x0: -13.8, x1: -8.5, z0: 22.9, z1: 29.5, level: 0.22 }, // southeast
+];
+
+/**
+ * The irrigation channel （用水路）: taken in from the west
+ * river upstream of the paddy, running east along the north
+ * edge on a low embankment to the top (northeast) plot, so
+ * the water's route river -> channel -> top plot -> down
+ * the steps -> drain -> river reads at a glance. The drain
+ * leaves the bottom (southwest) plot westward to the river.
+ */
+export const PADDY_CHANNEL: readonly (readonly [number, number])[] = [
+  [-23.0, 12.3], [-21.4, 12.8], [-18.6, 13.25], [-15.6, 13.85],
+  [-13.4, 14.55], [-11.7, 15.3],
+];
+export const PADDY_DRAIN: readonly (readonly [number, number])[] = [
+  [-20.05, 27.6], [-21.3, 28.15], [-22.7, 28.8],
+];
+export function distToPaddyChannel(x: number, z: number): number {
+  return distToPolyline(PADDY_CHANNEL, x, z);
+}
+export function inPaddy(x: number, z: number, margin = 0): boolean {
+  return PADDY_PLOTS.some(
     (f) =>
       x > f.x0 - margin && x < f.x1 + margin &&
       z > f.z0 - margin && z < f.z1 + margin,
+  );
+}
+
+/**
+ * The east forest (v0.8.3): walkable like the north mountain
+ * forest — trunk colliders only, forest floor, undergrowth,
+ * fallen logs and rocks between the trees. It fills the
+ * northeast (joining the north slope forest), wraps the
+ * southeast, and closes the east edge with a dense tree row on
+ * a slope rising eastward (terrainHeight), so the playable
+ * edge is trees and hillside, not an invisible line.
+ */
+export function inEastForest(x: number, z: number): boolean {
+  return (
+    (x > 36.0 && x < 48.2 && z > -25.5 && z < -6.2) || // northeast block
+    (x > 40.5 && x < 48.2 && z > 9.8 && z < 19.5) // southeast patch
   );
 }
 
@@ -195,15 +359,19 @@ export function isInHouse(x: number, z: number): boolean {
 }
 
 /**
- * Wet ground the player can only enter with 長靴 (boots): the two
- * paddy plots (the levees between/around them stay walkable) and
- * the river shallows along the west, east and south banks. The
- * game pushes the player out of these rectangles while boots are
- * not owned; insects anchored there stay catchable from the edge.
+ * Wet ground the player can only enter with 長靴 (boots): the
+ * four paddy plots (the levees between/around them stay
+ * walkable), the pond inside the 藪, and the river shallows
+ * along the west and south banks. The game pushes the player
+ * out of these rectangles while boots are not owned; insects
+ * anchored there stay catchable from the edge.
  */
 export const WET_AREAS: { x0: number; x1: number; z0: number; z1: number }[] = [
-  { x0: -19.0, x1: -13.4, z0: 26.9, z1: 32.1 }, // paddy plot west
-  { x0: -12.6, x1: -7.0, z0: 26.9, z1: 32.1 }, // paddy plot east
+  ...PADDY_PLOTS.map((f) => ({
+    x0: f.x0 + 0.25, x1: f.x1 - 0.25, z0: f.z0 + 0.25, z1: f.z1 - 0.25,
+  })),
+  // Pond in the 藪, inset from its rim so the muddy edge is walkable.
+  { x0: POND.cx - POND.rx + 0.3, x1: POND.cx + POND.rx - 0.3, z0: POND.cz - POND.rz + 0.3, z1: POND.cz + POND.rz - 0.3 },
   { x0: -22.5, x1: -19.35, z0: -36, z1: 36.6 }, // west shallows
   { x0: -22.5, x1: 51, z0: 33.35, z1: 36.6 }, // south shallows
 ];
@@ -215,23 +383,25 @@ export function isWetArea(x: number, z: number): boolean {
 }
 
 /**
- * Wet habitat a waterside / paddy species may flee to (v0.6.1):
- * the paddy plots including their levees, and the damp west /
- * south bank strips their anchors draw from. Fleeing must stay
- * inside this ground — a コバネイナゴ that hops out onto dry
- * land can be caught bare-handed from the path, which erases
- * the boots' point. Landing on a levee or bank edge within net
- * reach from dry ground is still fine; leaving the wet habitat
- * altogether is what this fences off.
+ * Wet habitat a waterside / paddy species may flee to (v0.6.1,
+ * extended v0.8.3): the paddy plots including their levees, the
+ * damp west / south bank strips, and the pond margin inside
+ * the 藪. Fleeing must stay inside this ground — a コバネイナゴ
+ * that hops out onto dry land can be caught bare-handed from
+ * the path, which erases the boots' point. Landing on a levee
+ * or bank edge within net reach from dry ground is still fine;
+ * leaving the wet habitat altogether is what this fences off.
  */
 export function isWetHabitat(zone: HabitatZone, x: number, z: number): boolean {
   if (zone === "paddy") {
-    return x >= -19.4 && x <= -6.6 && z >= 26.5 && z <= 32.5;
+    return inPaddy(x, z, 0.45);
   }
   if (zone === "waterside") {
     return (
       (x >= -21.6 && x <= -18.4 && z >= -13 && z <= 17) || // west bank
-      (x >= -17 && x <= 44 && z >= 32.4 && z <= 34) // south bank
+      (x >= -17 && x <= 44 && z >= 32.4 && z <= 34) || // south bank
+      inPaddy(x, z, 0.45) || // paddy levees and shallows
+      inPond(x, z, 0.55) // pond margin in the 藪
     );
   }
   return false;
@@ -296,9 +466,128 @@ function shoreSlopeY(d: number, along: number, phase: number): number {
   return -depth * smooth + bulge;
 }
 
+const smooth01 = (t: number): number => {
+  const c = Math.min(1, Math.max(0, t));
+  return c * c * (3 - 2 * c);
+};
+
+/** Signed distance to a plot rect: negative inside. */
+function plotSignedDist(
+  plot: (typeof PADDY_PLOTS)[number],
+  x: number,
+  z: number,
+): number {
+  const dx = Math.max(plot.x0 - x, x - plot.x1);
+  const dz = Math.max(plot.z0 - z, z - plot.z1);
+  const outside = Math.hypot(Math.max(dx, 0), Math.max(dz, 0));
+  return outside + Math.min(Math.max(dx, dz), 0);
+}
+
+/**
+ * Terrace height of the paddy block: each plot's level,
+ * blended across the levee gaps between plots (so crossing
+ * from the top plot to a lower one walks down one bank,
+ * never into a ditch between two ridges) and easing to the
+ * meadow over ~0.75m outside the block, plus a low levee
+ * crest just outside each plot's water edge. The crest is
+ * narrow and only ~12cm over the step field, so the levees
+ * read as the banks of the steps, not as paths.
+ */
+function paddyTerraceHeight(x: number, z: number): number {
+  let weight = 0;
+  let level = 0;
+  let crest = 0;
+  for (const plot of PADDY_PLOTS) {
+    const d = plotSignedDist(plot, x, z);
+    const w = d <= 0 ? 1 : smooth01(1 - d / 0.75);
+    weight += w;
+    level += w * plot.level;
+    // Crest bump centred 8cm outside the water edge, tighter
+    // on the water side so the inner flank stays under the
+    // surface a short way in.
+    const bd = (d - 0.08) / (d < 0.08 ? 0.26 : 0.42);
+    crest = Math.max(crest, Math.exp(-bd * bd));
+  }
+  return level / Math.max(1, weight) + crest * 0.12;
+}
+
+/** Closest point on the channel: distance and 0..1 along it. */
+function channelInfo(x: number, z: number): { dist: number; t: number } {
+  let best = Infinity;
+  let bestAlong = 0;
+  let total = 0;
+  const lengths: number[] = [];
+  for (let i = 0; i < PADDY_CHANNEL.length - 1; i++) {
+    const [ax, az] = PADDY_CHANNEL[i]!;
+    const [bx, bz] = PADDY_CHANNEL[i + 1]!;
+    const len = Math.hypot(bx - ax, bz - az);
+    lengths.push(len);
+    total += len;
+  }
+  let walked = 0;
+  for (let i = 0; i < PADDY_CHANNEL.length - 1; i++) {
+    const [ax, az] = PADDY_CHANNEL[i]!;
+    const [bx, bz] = PADDY_CHANNEL[i + 1]!;
+    const dx = bx - ax;
+    const dz = bz - az;
+    const len = lengths[i]!;
+    const u = Math.min(
+      1,
+      Math.max(0, ((x - ax) * dx + (z - az) * dz) / (len * len)),
+    );
+    const dist = Math.hypot(x - (ax + dx * u), z - (az + dz * u));
+    if (dist < best) {
+      best = dist;
+      bestAlong = walked + len * u;
+    }
+    walked += len;
+  }
+  return { dist: best, t: total > 0 ? bestAlong / total : 0 };
+}
+
+/** Channel water surface height at fraction `t` along it:
+ *  a gentle fall from the intake to the top plot's surface. */
+function channelWaterY(t: number): number {
+  return 0.53 - 0.045 * t;
+}
+
+/** How much of the channel embankment stands at `t`: it
+ *  tapers down the river bank at the intake end. */
+function channelScale(t: number): number {
+  return 0.3 + 0.7 * smooth01(t / 0.14);
+}
+
+/**
+ * Channel cross-section height at `dist` from its centreline:
+ * a flat bed under the water, banks a hand's breadth over
+ * the surface, and an apron easing back to the meadow. The
+ * bank mesh in buildWorld sweeps this same profile, so feet
+ * and mesh agree.
+ */
+function channelHeight(dist: number, t: number): number {
+  const waterY = channelWaterY(t);
+  const bed = waterY - 0.08;
+  const bank = waterY + 0.13;
+  const profile: readonly (readonly [number, number])[] = [
+    [0, bed], [0.2, bed], [0.34, bank], [0.55, bank - 0.03],
+    [1.05, 0],
+  ];
+  let y = 0;
+  for (let i = 0; i < profile.length - 1; i++) {
+    const [d0, y0] = profile[i]!;
+    const [d1, y1] = profile[i + 1]!;
+    if (dist <= d1) {
+      y = y0 + (y1 - y0) * smooth01((dist - d0) / (d1 - d0));
+      break;
+    }
+  }
+  return y * channelScale(t);
+}
+
 /**
  * Ground height at (x, z). Flat across the fields, garden and south
- * habitats; from the forest edge (z=-13.5) it climbs in three smooth
+ * habitats apart from the paddy terraces and their channel in the
+ * southwest; from the forest edge (z=-13.5) it climbs in three smooth
  * stages — the forest slope to the old forest row, the steeper
  * mountain-forest slope the player walks up to the tree line
  * (z=-33.2, about 4.7m up), then the backdrop mountain behind it.
@@ -307,20 +596,36 @@ function shoreSlopeY(d: number, along: number, phase: number): number {
  * trees, bushes, stones — takes its y from here.
  */
 export function terrainHeight(x: number, z: number): number {
-  const smooth = (t: number) => {
-    const c = Math.min(1, Math.max(0, t));
-    return c * c * (3 - 2 * c);
-  };
+  const smooth = smooth01;
   const foot = smooth((-13.5 - z) / 12.1);
   const slope = smooth((-25.6 - z) / 8.4);
   const deep = smooth((-33.2 - z) / 15);
-  return (
+  // East slope (v0.8.3): the ground rises eastward under the
+  // east forest's closing tree row, fading out toward the
+  // southeast short grass so the south stays flat.
+  const eastRise =
+    smooth((x - 45.6) / 3.4) * 1.6 * smooth((26 - z) / 10);
+  const base =
     foot * 2.3 +
     slope * 2.4 +
     deep * 4.6 +
+    eastRise +
     Math.sin(x * 0.11) * 0.18 * foot +
-    (Math.sin(x * 0.14 + 1.3) * 0.9 + Math.sin(x * 0.05) * 0.6) * deep
-  );
+    (Math.sin(x * 0.14 + 1.3) * 0.9 + Math.sin(x * 0.05) * 0.6) * deep;
+  // Paddy terraces, channel embankment and drain ditch, all
+  // on the flat southwest ground (base is 0 there).
+  if (x < -7.0 && x > -24.6 && z > 10.8 && z < 31.4) {
+    let h = Math.max(base, paddyTerraceHeight(x, z));
+    const ch = channelInfo(x, z);
+    if (ch.dist < 1.1) h = Math.max(h, channelHeight(ch.dist, ch.t));
+    // The drain is a shallow ditch west of the bottom plot.
+    if (x < -19.95) {
+      const dd = distToPolyline(PADDY_DRAIN, x, z);
+      if (dd < 0.5) h -= 0.1 * smooth01(1 - dd / 0.5);
+    }
+    return h;
+  }
+  return base;
 }
 
 /**
@@ -365,6 +670,9 @@ export const TREE_SPOTS: { x: number; z: number; scale: number }[] = [
   { x: 27.5, z: -6, scale: 0.95 },
   { x: 45.5, z: 14.5, scale: 1.0 },
   { x: 37, z: 20.5, scale: 0.9 },
+  // East forest interior (v0.8.3): a cicada tree inside the
+  // walkable northeast block, south of the slope rows.
+  { x: 43.8, z: -11.5, scale: 1.0 },
 ];
 
 /**
@@ -390,6 +698,9 @@ export const FLIP_STONE_SPOTS: { x: number; z: number }[] = [
   { x: 34.2, z: -3 }, // east meadow since the east field shrank (v0.8.2)
   { x: 40, z: 17.5 },
   { x: 28.8, z: -17.4 }, // south of the forest path, not on it (v0.8.1)
+  // East forest floor stones (v0.8.3).
+  { x: 42.6, z: -14.8 },
+  { x: 44.8, z: 16.2 },
 ];
 
 /**
@@ -414,7 +725,7 @@ export interface Anchor {
   treeIndex?: number;
 }
 
-type PerchKind = "hedge" | "garden" | "thicket" | "tree" | "bamboo" | "crop" | "kudzu" | "broadleaf" | "rice";
+type PerchKind = "hedge" | "garden" | "thicket" | "tree" | "bamboo" | "crop" | "kudzu" | "broadleaf" | "rice" | "bush";
 
 interface PerchSurface {
   kind: PerchKind;
@@ -519,6 +830,78 @@ function treeSurfaceAnchor(
   );
 }
 
+/** Anchor inside the 藪 (v0.8.3): on a recorded shrub/vine
+ *  cluster when the world is built, else a point in the blob
+ *  clear of the pond (tests draw anchors without buildWorld). */
+function bushAnchor(perch: number): Anchor {
+  const surf = pickSurface("bush");
+  if (surf) {
+    return surfacePoint(
+      surf,
+      perch + terrainHeight(surf.cx, surf.cz),
+      Math.random() * Math.PI * 2,
+    );
+  }
+  for (let i = 0; i < 40; i++) {
+    const x = BUSH_AREA.cx + (Math.random() * 2 - 1) * BUSH_AREA.rx * 0.82;
+    const z = BUSH_AREA.cz + (Math.random() * 2 - 1) * BUSH_AREA.rz * 0.82;
+    if (inBushThicket(x, z, -0.4) && !inPond(x, z, 0.5)) {
+      return { x, y: terrainHeight(x, z) + perch, z };
+    }
+  }
+  return { x: BUSH_AREA.cx - 1.6, y: perch, z: BUSH_AREA.cz - 2.5 };
+}
+
+/** Anchor on a sasa tuft in the relocated bamboo grove. */
+function bambooAnchor(perch: number, onTop: boolean): Anchor {
+  const surf = pickSurface("bamboo");
+  if (surf) {
+    return onTop
+      ? topPoint(surf)
+      : surfacePoint(
+          surf,
+          perch + terrainHeight(surf.cx, surf.cz),
+          Math.random() * Math.PI * 2,
+        );
+  }
+  for (let i = 0; i < 40; i++) {
+    const x = BAMBOO_AREA.cx + (Math.random() * 2 - 1) * BAMBOO_AREA.rx * 0.8;
+    const z = BAMBOO_AREA.cz + (Math.random() * 2 - 1) * BAMBOO_AREA.rz * 0.8;
+    if (inBambooGrove(x, z, -0.3)) {
+      return { x, y: terrainHeight(x, z) + perch, z };
+    }
+  }
+  return { x: BAMBOO_AREA.cx, y: perch, z: BAMBOO_AREA.cz };
+}
+
+/** Point on a paddy levee crest (any of the four plots, at
+ *  that plot's terrace height). */
+function paddyLeveeAnchor(): Anchor {
+  const plot = PADDY_PLOTS[Math.floor(Math.random() * PADDY_PLOTS.length)]!;
+  const side = Math.random();
+  const j = () => (Math.random() - 0.5) * 0.4;
+  const x =
+    side < 0.35
+      ? plot.x0 + Math.random() * (plot.x1 - plot.x0)
+      : (Math.random() < 0.5 ? plot.x0 - 0.12 : plot.x1 + 0.12) + j();
+  const z =
+    side < 0.35
+      ? (Math.random() < 0.5 ? plot.z0 - 0.12 : plot.z1 + 0.12) + j()
+      : plot.z0 + Math.random() * (plot.z1 - plot.z0);
+  return { x, y: terrainHeight(x, z) + 0.03, z };
+}
+
+/** Point on the pond's muddy margin inside the 藪. */
+function pondMarginAnchor(): Anchor {
+  const a = Math.random() * Math.PI * 2;
+  const r = 1.04 + Math.random() * 0.22;
+  return {
+    x: POND.cx + Math.cos(a) * POND.rx * r,
+    y: 0.05,
+    z: POND.cz + Math.sin(a) * POND.rz * r,
+  };
+}
+
 /**
  * Trees each cicada holds, by species: ミンミンゼミ and ヒグラシ
  * keep to the shaded forest edge, ニイニイゼミ to the garden and
@@ -526,12 +909,12 @@ function treeSurfaceAnchor(
  * to scattered trees, アブラゼミ anywhere. Indices into TREE_SPOTS.
  */
 const CICADA_TREES: Partial<Record<SpeciesId, number[]>> = {
-  aburazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+  aburazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
   minmin: [0, 1, 2, 3, 9, 5, 10, 11],
   higurashi: [0, 1, 2, 3, 4, 9, 10, 11],
-  tsukutsuku: [5, 6, 7, 8, 3, 4, 10, 11, 12, 13],
-  niinii: [7, 8, 6, 5, 2, 12, 13, 14],
-  kumazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14],
+  tsukutsuku: [5, 6, 7, 8, 3, 4, 10, 11, 12, 13, 15],
+  niinii: [7, 8, 6, 5, 2, 12, 13, 14, 15],
+  kumazemi: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
 };
 
 /**
@@ -592,7 +975,7 @@ const CICADA_GROVES: {
   },
   {
     name: "東の林",
-    trees: [10, 11, 12, 13, 14],
+    trees: [10, 11, 12, 13, 14, 15],
     affinity: {
       tsukutsuku: 2.8, kumazemi: 2.2, niinii: 1.6,
       minmin: 1.2, higurashi: 1.0, aburazemi: 0.5,
@@ -680,17 +1063,38 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
   switch (zone) {
     case "grass": {
       // Low in the grass tufts, not at the nominal perch height.
-      // West field, plus the east meadow / east grass (v0.8.0).
-      const r = Math.random();
-      if (r < 0.5) return at(rnd(-20, -6), 0.05, rnd(-13, 18));
-      if (r < 0.8) return at(rnd(24.5, 33), 0.05, rnd(-12, 22));
-      return at(rnd(34, 46.5), 0.05, rnd(13, 23.5));
+      // West field, plus the east meadow / east grass. Samples
+      // that land in the paddy, the 藪 or the bamboo grove are
+      // redrawn: those grounds have their own residents.
+      for (let i = 0; i < 24; i++) {
+        const r = Math.random();
+        const a =
+          r < 0.5
+            ? at(rnd(-20, -6), 0.05, rnd(-13, 18))
+            : r < 0.8
+              ? at(rnd(24.5, 33), 0.05, rnd(-12, 22))
+              : at(rnd(34, 46.5), 0.05, rnd(13, 23.5));
+        if (
+          !inPaddy(a.x, a.z, 0.3) &&
+          distToPaddyChannel(a.x, a.z) > 0.45 &&
+          !inBushThicket(a.x, a.z, 0.2) &&
+          !inBambooGrove(a.x, a.z, 0.2)
+        ) {
+          return a;
+        }
+      }
+      return at(-10, 0.05, 0);
     }
-    case "waterside":
-      // Damp grass along the west and south banks.
-      return Math.random() < 0.65
-        ? at(rnd(-21.2, -18.6), 0.05, rnd(-12, 16))
-        : at(rnd(-16, 42), 0.05, rnd(32.6, 33.6));
+    case "waterside": {
+      // Damp grass along the west and south banks, the paddy
+      // levees (the extended plots included) and the pond
+      // margin inside the 藪 (v0.8.3).
+      const r = Math.random();
+      if (r < 0.42) return at(rnd(-21.2, -18.6), 0.05, rnd(-12, 13.5));
+      if (r < 0.62) return at(rnd(-16, 42), 0.05, rnd(32.6, 33.6));
+      if (r < 0.88) return paddyLeveeAnchor();
+      return pondMarginAnchor();
+    }
     case "thicket": {
       const s = pickSurface("thicket");
       if (s)
@@ -711,35 +1115,33 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
       }
       return gardenAnchor(perch) ?? hedgeAnchor(perch) ?? at(13.5, perch, 15);
     case "shade": {
-      // Forest floor on the mountain slope, or the garden shade.
+      // Forest floor on the mountain slope and in the east
+      // forest (v0.8.3), or the garden shade.
       const r = Math.random();
-      if (r < 0.65) return at(rnd(-9, 46), 0.02, rnd(-25, -19.5));
-      if (r < 0.85) return at(rnd(14, 23), 0.02, rnd(12.5, 15));
-      return at(rnd(34, 46), 0.02, rnd(13, 22));
+      if (r < 0.5) return at(rnd(-9, 46), 0.02, rnd(-25, -19.5));
+      if (r < 0.68) return at(rnd(14, 23), 0.02, rnd(12.5, 15));
+      if (r < 0.86) return at(rnd(37.5, 47), 0.02, rnd(-23, -8));
+      return at(rnd(41.5, 47), 0.02, rnd(10.5, 18.5));
     }
     case "ground": {
       const r = Math.random();
       if (r < 0.4)
         return at((Math.random() < 0.5 ? -1 : 1) * rnd(2.0, 3.2), 0.02, rnd(-17, 24));
       if (r < 0.65) return at(rnd(12, 23), 0.02, rnd(17, 24));
-      // East meadow and the east field margin.
+      // East meadow and the east grass.
       return Math.random() < 0.5
         ? at(rnd(25, 33), 0.02, rnd(-12, 22))
         : at(rnd(34, 46), 0.02, rnd(13, 23));
     }
-    case "bamboo": {
-      // On a low sasa leaf cluster in the grove.
-      const s = pickSurface("bamboo");
-      if (s) return topPoint(s);
-      return at(rnd(-20.4, -15.2), perch, rnd(13.5, 21.5));
-    }
+    case "bamboo":
+      // On a low sasa leaf cluster in the grove (east, v0.8.3).
+      return bambooAnchor(perch, true);
     case "field": {
       if (perch < 0.3) {
-        // Ground singer between the crop rows (both fields).
+        // Ground singer between the crop rows (west field; the
+        // east field became the 藪 in v0.8.3).
         const row = Math.floor(rnd(0, 9));
-        return Math.random() < 0.65
-          ? at(13.45 + row * 1.15, 0.02, rnd(-11, 9.5))
-          : at(38.75 + (row % 7) * 1.15, 0.02, rnd(-3.5, 8.8));
+        return at(13.45 + row * 1.15, 0.02, rnd(-11, 9.5));
       }
       const s = pickSurface("crop");
       if (s) return topPoint(s);
@@ -760,25 +1162,18 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
       // South riverbank: low grass and bare patches （トノサマバッタ）.
       return at(rnd(-5, 30), 0.05, rnd(27, 33.2));
     case "shortgrass":
-      // Southeast short grass, plus the east field margin
+      // Southeast short grass, plus the crop field margin
       // （クルマバッタモドキ）.
       return Math.random() < 0.85
         ? at(rnd(11, 46.5), 0.05, rnd(26.5, 30.8))
         : at(rnd(10.8, 12.2), 0.05, rnd(-11, 10));
     case "paddy": {
-      // Rice tops and the levees between plots （コバネイナゴ）.
+      // Rice tops and the levees of all four plots （コバネイナゴ）.
       if (Math.random() < 0.55) {
         const surf = pickSurface("rice");
         if (surf) return topPoint(surf);
       }
-      const levee = Math.random();
-      if (levee < 0.4) return at(rnd(-19, -7), 0.14, 29.5 + rnd(-0.25, 0.25));
-      if (levee < 0.7) return at(-13 + rnd(-0.25, 0.25), 0.14, rnd(27, 32));
-      return at(
-        rnd(-19, -7),
-        0.14,
-        (Math.random() < 0.5 ? 26.8 : 32.2) + rnd(-0.25, 0.25),
-      );
+      return paddyLeveeAnchor();
     }
     case "broadleaf": {
       // On a broadleaf plant's leaves （オンブバッタ）.
@@ -857,9 +1252,11 @@ const COLONIES: Partial<
   shibasuzu: { x: 14.5, z: 24.8, spreadX: 2.5, spreadZ: 1.0 },
   // Northwest forest floor leaf litter.
   moriokame: { x: -6, z: -20.5, spreadX: 9, spreadZ: 1.2 },
-  // Damp low grass on the south stretch of the west bank, below
-  // the クサキリ colony, so the three Conocephalus separate by place.
-  usuiro: { x: -19.9, z: 11, spreadX: 0.9, spreadZ: 3 },
+  // The cross levee between the northern and southern paddy
+  // rows (v0.8.3): damp low grass over the water, south of the
+  // クサキリ bank colony, so the three Conocephalus separate
+  // by place.
+  usuiro: { x: -17.4, z: 22.3, spreadX: 2.2, spreadZ: 0.25 },
   // Dry short grass at the garden's east edge, near the house.
   kuchinaga: { x: 20.5, z: 18.5, spreadX: 2, spreadZ: 1.5 },
   // The single スズムシ holds the damp northwest forest edge,
@@ -904,14 +1301,37 @@ export function anchorFor(species: Species): Anchor {
       );
   }
   if (species.id === "matsumushi") {
-    // The single マツムシ sings from the damp southwest bamboo
-    // thicket, not the hedge crowd.
-    const s = pickSurface("bamboo");
-    if (s) return topPoint(s);
+    // The single マツムシ sings from the bamboo grove's sasa
+    // (east since v0.8.3), not the hedge crowd.
+    return bambooAnchor(species.perch, true);
+  }
+  if (species.id === "hoshi") {
+    // ホシササキリ followed the grove east (v0.8.3): low on the
+    // sasa at its sunny edge, below ササキリ's perch.
+    return bambooAnchor(species.perch, false);
+  }
+  if (
+    species.id === "sesuji" ||
+    species.id === "tsuyumushi" ||
+    species.id === "heriguro"
+  ) {
+    // ツユムシ類 hold the 藪 (v0.8.3): most perch inside it,
+    // where only the voice gives them away; a minority keep to
+    // the hedge / garden leaves as before. ヘリグロツユムシ is
+    // silent, so half of its few stay findable outside.
+    const bushShare = species.id === "heriguro" ? 0.5 : 0.8;
+    if (Math.random() < bushShare) return bushAnchor(species.perch);
   }
   if (species.id === "kanetataki") {
+    // Half the カネタタキ moved into the 藪 (v0.8.3); the rest
+    // keep the garden bushes by the house.
+    if (Math.random() < 0.5) return bushAnchor(species.perch);
     const anchor = gardenAnchor(species.perch);
     if (anchor) return anchor;
+  }
+  if (species.id === "kusahibari" && Math.random() < 0.4) {
+    // クサヒバリ also sings from inside the 藪.
+    return bushAnchor(species.perch);
   }
   const colony = COLONIES[species.id];
   if (colony) {
@@ -925,9 +1345,11 @@ export function anchorFor(species: Species): Anchor {
       x: cx,
       y:
         terrainHeight(cx, cz) +
-        (species.zone === "grass" || species.zone === "waterside"
-          ? 0.05
-          : 0.02),
+        (inPaddy(cx, cz, 0.45)
+          ? 0.03 // on the levee crest (terrain carries its height)
+          : species.zone === "grass" || species.zone === "waterside"
+            ? 0.05
+            : 0.02),
       z: cz,
     };
   }
@@ -1155,16 +1577,8 @@ function groundTexture(): THREE.CanvasTexture {
   mottle(-21, -14, -5, 21, 130, 0.8, 2.4, [
     [150, 168, 88, 0.16], [112, 140, 66, 0.16],
   ]);
-  // Bamboo grove floor, southwest: shaded earth under a thick
-  // fall of pale bamboo leaves, denser and tanner than the
-  // meadow around it. Real fallen-leaf instances lie over this.
-  softRect(-21.5, 12.5, -14, 22.5, [56, 84, 44, 0.75], 1.4);
-  mottle(-21, 13, -14.5, 22, 70, 0.6, 1.6, [
-    [104, 96, 58, 0.22], [66, 84, 48, 0.2],
-  ]);
-  strokes(-21, 13, -14.5, 22, 1500, 0.14, 0.38, [
-    [168, 150, 96, 1], [132, 122, 74, 1], [96, 110, 62, 1], [120, 104, 62, 1],
-  ], 0.34);
+  // The southwest bamboo grove moved east in v0.8.3; its old
+  // ground is paddy now (painted with the plots below).
   // Forest floor, north band, and thicket ground up the slope
   softRect(GROUND.x0, GROUND.z0, GROUND.x1, -18, [52, 72, 40, 0.8], 2.4);
   softRect(-22, GROUND.z0, -11, -13, [62, 88, 44, 0.65], 1.8);
@@ -1275,27 +1689,48 @@ function groundTexture(): THREE.CanvasTexture {
   strokes(34, 20, 46.5, 25.8, 800, 0.12, 0.32, [
     [190, 172, 110, 1], [156, 152, 92, 1], [128, 142, 80, 1],
   ], 0.32);
-  // Meadow north of the (shrunken) east field, to the forest edge.
-  softRect(37.5, -13.5, 48, -4.8, [126, 152, 78, 0.45], 2.2);
-  // East crop field soil + furrows (rows x = 38.2 + 1.15k, v0.8.2).
-  softRect(37.7, -5, 46.2, 9.4, [116, 92, 60, 0.88], 0.9);
-  mottle(37.9, -4.7, 46, 9.1, 60, 0.7, 1.8, [
-    [128, 102, 68, 0.2], [100, 78, 52, 0.2],
+  // Meadow north of the 藪, to the east forest edge.
+  softRect(35.5, -13.5, 40, -4.8, [126, 152, 78, 0.45], 2.2);
+  // East forest floor (v0.8.3): dark leaf litter under the
+  // northeast block and the southeast patch, joining the north
+  // slope forest floor painted above.
+  softRect(35.8, -25.5, 48.6, -6.0, [52, 72, 40, 0.82], 2.0);
+  softRect(40.2, 9.4, 48.6, 20.0, [52, 72, 40, 0.82], 2.0);
+  mottle(36.5, -24.5, 48, -7, 110, 0.7, 1.9, [
+    [66, 88, 46, 0.22], [44, 62, 34, 0.22], [96, 78, 46, 0.16],
   ]);
-  for (let x = 38.2; x < 46.1; x += 1.15) {
-    const grad = g.createLinearGradient(px(x - 0.575), 0, px(x + 0.575), 0);
-    grad.addColorStop(0, "rgba(70,52,34,0.55)");
-    grad.addColorStop(0.3, "rgba(122,96,64,0.18)");
-    grad.addColorStop(0.5, "rgba(152,122,84,0.32)");
-    grad.addColorStop(0.7, "rgba(122,96,64,0.18)");
-    grad.addColorStop(1, "rgba(70,52,34,0.55)");
-    g.fillStyle = grad;
-    g.fillRect(px(x - 0.575), pz(-4.8), px(x + 0.575) - px(x - 0.575), pz(9.2) - pz(-4.8));
-  }
-  speckle(37.8, -4.8, 46.1, 9.2, 1400, 0.03, 0.08, [
-    [88, 68, 44, 1], [140, 114, 78, 1], [104, 84, 56, 1],
-  ], 0.18, 0.4);
-  path([[37.6, 2.2], [46.1, 2.2]], 0.55, [152, 124, 86, 0.75], 0.3);
+  mottle(41, 10.2, 48, 19.2, 70, 0.7, 1.9, [
+    [66, 88, 46, 0.22], [44, 62, 34, 0.22], [96, 78, 46, 0.16],
+  ]);
+  strokes(36.2, -25, 48.4, -6.6, 1500, 0.1, 0.3, [
+    [96, 78, 46, 1], [70, 92, 50, 1], [80, 66, 42, 1],
+  ], 0.32);
+  strokes(40.6, 9.8, 48.4, 19.6, 900, 0.1, 0.3, [
+    [96, 78, 46, 1], [70, 92, 50, 1], [80, 66, 42, 1],
+  ], 0.32);
+  // 藪 floor (v0.8.3) where the east crop field was: shaded,
+  // damp earth under the tangled shrubs, darkest around the
+  // pond. The foliage itself is 3D; this is what shows between.
+  softRect(36.9, -5.2, 43.7, 9.2, [48, 70, 38, 0.85], 1.8);
+  mottle(37.4, -4.6, 43.2, 8.6, 120, 0.6, 1.7, [
+    [62, 88, 44, 0.24], [40, 60, 32, 0.24], [84, 84, 50, 0.16],
+  ]);
+  strokes(37.2, -4.8, 43.4, 8.8, 1600, 0.1, 0.3, [
+    [96, 78, 46, 1], [70, 92, 50, 1], [80, 66, 42, 1],
+  ], 0.3);
+  // Pond mud rim inside the 藪.
+  blob(POND.cx, POND.cz, 2.8, [66, 72, 48, 0.55]);
+  blob(POND.cx, POND.cz, 2.3, [58, 68, 52, 0.6]);
+  // Bamboo grove floor, east of the 藪: shaded earth under a
+  // thick fall of pale bamboo leaves. Real fallen-leaf
+  // instances lie over this.
+  softRect(41.8, -7.2, 48.4, 9.8, [56, 84, 44, 0.78], 1.6);
+  mottle(42.2, -6.6, 48.0, 9.2, 130, 0.6, 1.6, [
+    [104, 96, 58, 0.22], [66, 84, 48, 0.2],
+  ]);
+  strokes(42.2, -6.6, 48.0, 9.2, 2700, 0.14, 0.38, [
+    [168, 150, 96, 1], [132, 122, 74, 1], [96, 110, 62, 1], [120, 104, 62, 1],
+  ], 0.34);
   // Forest floor continues east across the slope.
   softRect(24, GROUND.z0, GROUND.x1, -13, [62, 88, 44, 0.6], 2.2);
   strokes(24, -19, GROUND.x1 - 0.5, -13.5, 900, 0.1, 0.3, [
@@ -1451,23 +1886,62 @@ function groundTexture(): THREE.CanvasTexture {
   // southwest, riverbank low grass center, short grass southeast,
   // bare gravel by the bank, dry ground strip north of them.
   // Paddy: wet mud with standing-water sheen and grassy levees
-  // around the two plots, so it reads as 田んぼ from above.
+  // around the four plots, so it reads as 田んぼ from above.
   // Wet mud, but kept in the meadow's value range: the old
   // blue-green [74,96,74] showed around the plots as a dark
   // navy frame wherever the levee ridge did not cover it.
-  softRect(-19.4, 26.6, -6.6, 32.4, [94, 112, 72, 0.9], 0.9);
-  mottle(-19.2, 26.8, -6.8, 32.2, 110, 0.5, 1.5, [
-    [112, 128, 92, 0.3], [80, 100, 66, 0.3], [128, 142, 104, 0.22],
-  ]);
-  speckle(-19.2, 26.8, -6.8, 32.2, 1500, 0.03, 0.08, [
-    [74, 94, 62, 1], [118, 134, 100, 1],
-  ], 0.14, 0.32);
-  const levee: RGBA = [128, 142, 84, 0.85];
-  path([[-19.2, 26.85], [-6.8, 26.85]], 0.42, levee, 0.35);
-  path([[-19.2, 32.15], [-6.8, 32.15]], 0.42, levee, 0.35);
-  path([[-19.15, 26.85], [-19.15, 32.15]], 0.42, levee, 0.35);
-  path([[-13.0, 26.85], [-13.0, 32.15]], 0.42, levee, 0.35);
-  path([[-6.85, 26.85], [-6.85, 32.15]], 0.42, levee, 0.35);
+  // The wider, fainter rect is the terrace bank's apron where
+  // the stepped ground eases back to the meadow.
+  for (const plot of PADDY_PLOTS) {
+    softRect(
+      plot.x0 - 0.95, plot.z0 - 0.95, plot.x1 + 0.95, plot.z1 + 0.95,
+      [102, 116, 68, 0.38], 1.1,
+    );
+    softRect(
+      plot.x0 - 0.4, plot.z0 - 0.4, plot.x1 + 0.4, plot.z1 + 0.4,
+      [90, 108, 68, 0.9], 0.9,
+    );
+    mottle(plot.x0, plot.z0, plot.x1, plot.z1, 55, 0.5, 1.5, [
+      [108, 124, 88, 0.3], [76, 96, 62, 0.3], [122, 136, 98, 0.22],
+    ]);
+    speckle(plot.x0, plot.z0, plot.x1, plot.z1, 750, 0.03, 0.08, [
+      [70, 90, 58, 1], [112, 128, 94, 1],
+    ], 0.14, 0.32);
+  }
+  // Levee crests painted under the 3D ridges, wandering a
+  // little so no plot edge runs ruler-straight (v0.8.3).
+  // Narrow and muted olive, not the old bright yellow-green
+  // band that read as a path from above.
+  const levee: RGBA = [96, 108, 62, 0.8];
+  for (const plot of PADDY_PLOTS) {
+    const wob = (t: number, seed: number) =>
+      Math.sin(t * 2.3 + seed) * 0.1 + Math.sin(t * 5.1 + seed * 2) * 0.04;
+    const edgePts = (
+      x0: number, z0: number, x1: number, z1: number, seed: number,
+    ): [number, number][] => {
+      const pts: [number, number][] = [];
+      const steps = 8;
+      for (let i = 0; i <= steps; i++) {
+        const t = i / steps;
+        const x = x0 + (x1 - x0) * t;
+        const z = z0 + (z1 - z0) * t;
+        const horiz = Math.abs(x1 - x0) > Math.abs(z1 - z0);
+        pts.push(horiz ? [x, z + wob(t, seed)] : [x + wob(t, seed), z]);
+      }
+      return pts;
+    };
+    path(edgePts(plot.x0 - 0.08, plot.z0 - 0.08, plot.x1 + 0.08, plot.z0 - 0.08, plot.z0), 0.34, levee, 0.3);
+    path(edgePts(plot.x0 - 0.08, plot.z1 + 0.08, plot.x1 + 0.08, plot.z1 + 0.08, plot.z1), 0.34, levee, 0.3);
+    path(edgePts(plot.x0 - 0.08, plot.z0 - 0.08, plot.x0 - 0.08, plot.z1 + 0.08, plot.x0), 0.34, levee, 0.3);
+    path(edgePts(plot.x1 + 0.08, plot.z0 - 0.08, plot.x1 + 0.08, plot.z1 + 0.08, plot.x1), 0.34, levee, 0.3);
+  }
+  // Irrigation channel and drain painted under their 3D banks:
+  // a grassy embankment strip with a damp bed, so the water's
+  // route from the river to the top plot shows from above.
+  path(PADDY_CHANNEL, 1.8, [100, 112, 66, 0.55], 0.8);
+  path(PADDY_CHANNEL, 0.66, [68, 82, 60, 0.85], 0.35);
+  path(PADDY_DRAIN, 0.85, [96, 104, 68, 0.6], 0.55);
+  path(PADDY_DRAIN, 0.38, [70, 84, 64, 0.8], 0.3);
   // Riverbank low grass with worn sandy patches
   softRect(-5.5, 26.6, 30, 33.8, [140, 162, 84, 0.62], 1.6);
   mottle(-5, 27, 29, 33.4, 200, 0.5, 1.6, [
@@ -1860,35 +2334,61 @@ const GRASS_ZONES: GrassZone[] = [
     tilt: 0.1,
   },
   {
-    // Meadow south of the west field, east of the bamboo grove.
+    // Meadow south of the west field, east of the paddy plots.
     name: "southwest meadow",
     kind: "weed",
-    count: 330,
-    x0: -13.9, x1: -4.1, z0: 12.1, z1: 23.45,
+    count: 270,
+    x0: -8.2, x1: -4.1, z0: 12.1, z1: 23.45,
     height: [0.42, 0.68], width: [0.5, 0.68],
     hue: [0.21, 0.275], saturation: [0.34, 0.54], lightness: [0.72, 0.95],
     tilt: 0.1,
   },
   {
-    // Grassy strip south of the bamboo, north of the paddy levee.
+    // Grassy strip south of the paddy terrace, easing into
+    // the south bank.
     name: "southwest meadow south",
     kind: "weed",
-    count: 85,
-    x0: -19.2, x1: -13.9, z0: 22.6, z1: 26.15,
+    count: 120,
+    x0: -19.5, x1: -8.0, z0: 30.2, z1: 32.6,
     height: [0.34, 0.58], width: [0.46, 0.64],
     hue: [0.215, 0.28], saturation: [0.33, 0.52], lightness: [0.72, 0.94],
     tilt: 0.09,
   },
   {
-    // Sparse undergrowth on the bamboo grove floor, under the
-    // sasa clusters; the grove itself is unchanged.
+    // Sparse undergrowth on the bamboo grove floor (east since
+    // v0.8.3), under the sasa clusters.
     name: "bamboo undergrowth",
     kind: "weed",
-    count: 80,
-    x0: -19.3, x1: -14.3, z0: 12.9, z1: 22.1,
+    count: 175,
+    x0: 41.9, x1: 48.1, z0: -6.7, z1: 9.3,
     height: [0.28, 0.5], width: [0.44, 0.6],
     hue: [0.25, 0.31], saturation: [0.32, 0.48], lightness: [0.68, 0.88],
     tilt: 0.08,
+    accept: (x, z) => inBambooGrove(x, z, 0.3),
+  },
+  {
+    // Tall grass tangled through the 藪 (v0.8.3), part of what
+    // makes it opaque; the pond stays clear (grassExcluded).
+    name: "bush thicket grass",
+    kind: "weed",
+    count: 650,
+    x0: 37.0, x1: 43.6, z0: -5.2, z1: 9.2,
+    height: [0.55, 0.95], width: [0.5, 0.7],
+    hue: [0.235, 0.3], saturation: [0.32, 0.5], lightness: [0.62, 0.86],
+    tilt: 0.11,
+    accept: (x, z) => inBushThicket(x, z, 0.25),
+  },
+  {
+    // East forest floor undergrowth (v0.8.3): sparse and low,
+    // like the mountain forest floor.
+    name: "east forest undergrowth",
+    kind: "weed",
+    count: 620,
+    x0: 36.2, x1: 47.7, z0: -25.2, z1: 19.2,
+    height: [0.24, 0.5], width: [0.44, 0.62],
+    hue: [0.24, 0.31], saturation: [0.3, 0.46], lightness: [0.6, 0.82],
+    tilt: 0.08,
+    accept: (x, z) => inEastForest(x, z),
   },
   {
     // Central meadow either side of the dirt path, up to the hedge.
@@ -2005,24 +2505,27 @@ const GRASS_ZONES: GrassZone[] = [
     tilt: 0.1,
   },
   {
-    // East grass south of the east crop field.
+    // East grass south of the 藪 and bamboo grove, west of the
+    // southeast forest patch.
     name: "east grass",
     kind: "weed",
-    count: 1500,
+    count: 1300,
     x0: 33.9, x1: 47.6, z0: 9.9, z1: 25.9,
     height: [0.36, 0.64], width: [0.48, 0.68],
     hue: [0.215, 0.28], saturation: [0.34, 0.54], lightness: [0.72, 0.95],
     tilt: 0.09,
+    accept: (x, z) => !inEastForest(x, z),
   },
   {
-    // Meadow north of the east crop field, up to the forest edge.
-    name: "east field north margin",
+    // Meadow north of the 藪, up to the east forest edge.
+    name: "east meadow north margin",
     kind: "weed",
-    count: 450,
-    x0: 37.4, x1: 47.6, z0: -13.8, z1: -5.5,
+    count: 380,
+    x0: 34.0, x1: 40.5, z0: -13.8, z1: -5.5,
     height: [0.4, 0.7], width: [0.5, 0.7],
     hue: [0.225, 0.29], saturation: [0.32, 0.5], lightness: [0.68, 0.9],
     tilt: 0.1,
+    accept: (x, z) => !inEastForest(x, z) && !inBushThicket(x, z, 0.2),
   },
   {
     // Grassy strip between the crop field and the garden fence.
@@ -2051,8 +2554,11 @@ function grassExcluded(x: number, z: number): boolean {
     distToForestPath(x, z) < 1.2 || // forest-edge loop path
     inRect(x, z, -0.5, 19.9, 25.55, 27.65) || // branch path to the gate
     inRect(x, z, 18.35, 20.65, 23.8, 27.65) || // door spur
-    inCropField(x, z) || // both crop fields
-    inRect(x, z, -19.75, -6.25, 26.25, 32.75) || // paddy
+    inCropField(x, z) || // the crop field
+    inPaddy(x, z, 0.3) || // all four paddy plots
+    distToPaddyChannel(x, z) < 0.8 || // the irrigation channel and its banks
+    distToPolyline(PADDY_DRAIN, x, z) < 0.55 || // the paddy drain
+    inPond(x, z, 0.18) || // the pond in the 藪
     inRect(x, z, -5.75, 10.75, 26.25, 34.5) || // south riverbank
     inRect(x, z, 13.35, 46.8, 31.95, 34.5) || // bare gravel (fringe tufts root north of this)
     inRect(x, z, -4.75, 11.05, 25.3, 27.05) || // dry ground strip (fringe tufts root north of this)
@@ -3550,6 +4056,43 @@ export function buildWorld(scene: THREE.Scene): World {
   }
   addTree(-5.5, -18.5, 0.9);
   addTree(6.5, -17, 0.95);
+  // East forest (v0.8.3): walkable trees inside the northeast
+  // block and the southeast patch, spaced so neighbouring
+  // trunks always leave a gap the player can walk (trunk
+  // colliders only, like the north forest). The dense closing
+  // row on the east slope is batched with the far-shore trees
+  // (three draw calls) but still gets trunk colliders, so the
+  // edge stops the player with trees, not an invisible line.
+  {
+    const placed: { x: number; z: number }[] = TREE_SPOTS.map((t) => ({
+      x: t.x, z: t.z,
+    }));
+    const plantEast = (
+      count: number,
+      x0: number, x1: number, z0: number, z1: number,
+    ) => {
+      let done = 0;
+      for (let attempt = 0; attempt < count * 80 && done < count; attempt++) {
+        const tx = x0 + Math.random() * (x1 - x0);
+        const tz = z0 + Math.random() * (z1 - z0);
+        if (!clearOfPaths(tx, tz, 1.05)) continue;
+        if (inBushThicket(tx, tz, 0.8) || inBambooGrove(tx, tz, 0.5)) continue;
+        if (placed.some((q) => Math.hypot(q.x - tx, q.z - tz) < 2.9)) continue;
+        placed.push({ x: tx, z: tz });
+        addTree(tx, tz, 1.05 + Math.random() * 0.45);
+        done++;
+      }
+    };
+    plantEast(11, 37.5, 47.2, -24.5, -7.5); // northeast block
+    plantEast(6, 41.5, 47.2, 10.5, 18.8); // southeast patch
+    for (let z = -21; z <= 19.5; z += 2.7) {
+      const tx = 47.55 + (Math.random() - 0.5) * 0.7;
+      const tz = z + (Math.random() - 0.5) * 1.1;
+      const scale = 1.25 + Math.random() * 0.45;
+      addTree(tx, tz, scale, false, false, terrainHeight(tx, tz) - 0.05);
+      colliders.push({ x: tx, z: tz, r: 0.3 * scale });
+    }
+  }
   // Backdrop forest on the mountain behind the tree line:
   // instanced trunks and leaf clusters (a few draw calls for
   // the whole ridge), standing on the mountain mesh. The first
@@ -4002,7 +4545,13 @@ export function buildWorld(scene: THREE.Scene): World {
     for (let attempt = 0; attempt < 40; attempt++) {
       sx = i < 150 ? -20.5 + Math.random() * 15 : 24.5 + Math.random() * 8.5;
       sz = -12 + Math.random() * 32;
-      if (clearOfPaths(sx, sz, 0.45) && !inCropField(sx, sz, 0.45)) break;
+      if (
+        clearOfPaths(sx, sz, 0.45) &&
+        !inCropField(sx, sz, 0.45) &&
+        !inPaddy(sx, sz, 0.5) &&
+        distToPaddyChannel(sx, sz) > 1.0 &&
+        !inBushThicket(sx, sz, 0.4)
+      ) break;
     }
     susukiBases.push({
       x: sx,
@@ -4046,7 +4595,10 @@ export function buildWorld(scene: THREE.Scene): World {
   };
   setSusukiGrowth(0);
 
-  // Bamboo grove, southwest by the river bend (sasakiri country).
+  // Bamboo grove, east of the 藪 on the south side of the east
+  // forest (v0.8.3; sasakiri country, moved from the southwest
+  // river bend). The colony outline is BAMBOO_AREA's wobbled
+  // blob, and culms stand on the east slope's terrain.
   // Culms grow in loose clumps the way a real grove spreads from
   // rhizomes — a few tight groups with gaps between, not a uniform
   // scatter — and no two are alike: young culms are thin, pale and
@@ -4146,7 +4698,7 @@ export function buildWorld(scene: THREE.Scene): World {
       );
     }
   };
-  const bambooCount = 34;
+  const bambooCount = 58;
   const culmGeo = new THREE.CylinderGeometry(0.062, 0.085, 1, 7);
   culmGeo.translate(0, 0.5, 0);
   const culms = new THREE.InstancedMesh(
@@ -4161,46 +4713,56 @@ export function buildWorld(scene: THREE.Scene): World {
   const nodes = new THREE.InstancedMesh(
     nodeGeo,
     new THREE.MeshStandardMaterial({ color: "#ffffff", roughness: 0.9, flatShading: true }),
-    bambooCount * 12,
+    bambooCount * 16,
   );
   let nodeIdx = 0;
   const upVec = new THREE.Vector3(0, 1, 0);
   const culmDir = new THREE.Vector3();
-  // Rhizome clump centres inside the grove footprint.
+  // Rhizome clump centres inside the grove's blob outline.
   const clumps: { x: number; z: number }[] = [];
-  for (let i = 0; i < 8; i++) {
-    clumps.push({
-      x: -20.2 + Math.random() * 5.4,
-      z: 13.6 + Math.random() * 8.0,
-    });
+  for (let i = 0; i < 12; i++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      const cx = BAMBOO_AREA.cx + (Math.random() * 2 - 1) * BAMBOO_AREA.rx;
+      const cz = BAMBOO_AREA.cz + (Math.random() * 2 - 1) * BAMBOO_AREA.rz;
+      if (blobNormDist(BAMBOO_AREA, cx, cz) < 0.72) {
+        clumps.push({ x: cx, z: cz });
+        break;
+      }
+    }
   }
   for (let i = 0; i < bambooCount; i++) {
-    let x: number;
-    let z: number;
-    if (Math.random() < 0.78) {
-      const c = clumps[Math.floor(Math.random() * clumps.length)] as { x: number; z: number };
-      const spread = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.85;
-      x = c.x + spread();
-      z = c.z + spread() * 1.25;
-    } else {
-      x = -20.8 + Math.random() * 6.6;
-      z = 12.8 + Math.random() * 9.6;
+    let x = BAMBOO_AREA.cx;
+    let z = BAMBOO_AREA.cz;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (Math.random() < 0.78 && clumps.length > 0) {
+        const c = clumps[Math.floor(Math.random() * clumps.length)] as { x: number; z: number };
+        const spread = () => (Math.random() + Math.random() + Math.random() - 1.5) * 0.85;
+        x = c.x + spread();
+        z = c.z + spread() * 1.25;
+      } else {
+        x = BAMBOO_AREA.cx + (Math.random() * 2 - 1) * BAMBOO_AREA.rx;
+        z = BAMBOO_AREA.cz + (Math.random() * 2 - 1) * BAMBOO_AREA.rz;
+      }
+      if (blobNormDist(BAMBOO_AREA, x, z) < 0.97) break;
     }
-    x = Math.min(-14.1, Math.max(-20.9, x));
-    z = Math.min(22.5, Math.max(12.7, z));
+    const baseY = terrainHeight(x, z);
     // Age drives thickness, height, colour and branchiness.
     const age = Math.random();
     const dead = Math.random() < 0.035;
-    const radiusScale = 0.6 + age * 0.9;
-    const h = dead ? 2.6 + Math.random() : 2.7 + age * 2.1 + Math.random() * 0.8;
+    const radiusScale = 0.75 + age * 1.05;
+    // Real bamboo towers: mature culms run 8-11m, level with
+    // or above the surrounding tree canopy (the first cut's
+    // 2.7-5.6m read as sasa scrub, not a grove). Young culms
+    // stay shorter and thinner at the colony's edge of ages.
+    const h = dead ? 4.5 + Math.random() * 1.5 : 4.2 + age * 5.2 + Math.random() * 1.2;
     const leanDir = Math.random() * Math.PI * 2;
-    const lean = dead ? 0.1 + Math.random() * 0.08 : Math.pow(Math.random(), 1.6) * 0.09;
+    const lean = dead ? 0.08 + Math.random() * 0.06 : Math.pow(Math.random(), 1.6) * 0.07;
     const leanX = Math.cos(leanDir) * lean;
     const leanZ = Math.sin(leanDir) * lean;
     const pointAt = (y: number) =>
-      new THREE.Vector3(x + leanX * y, y, z + leanZ * y);
+      new THREE.Vector3(x + leanX * y, baseY + y, z + leanZ * y);
     culmDir.set(leanX, 1, leanZ).normalize();
-    dummy.position.set(x, 0, z);
+    dummy.position.set(x, baseY - 0.04, z);
     dummy.quaternion.setFromUnitVectors(upVec, culmDir);
     dummy.scale.set(radiusScale, h, radiusScale);
     dummy.updateMatrix();
@@ -4218,9 +4780,9 @@ export function buildWorld(scene: THREE.Scene): World {
     // Node rings: internodes lengthen as they climb, ring size
     // follows the culm's taper and thickness.
     for (
-      let y = 0.32 + Math.random() * 0.3;
-      y < h - 0.12 && nodeIdx < bambooCount * 12;
-      y += 0.36 + (y / h) * 0.34 + Math.random() * 0.13
+      let y = 0.45 + Math.random() * 0.35;
+      y < h - 0.12 && nodeIdx < bambooCount * 16;
+      y += 0.5 + (y / h) * 0.55 + Math.random() * 0.18
     ) {
       const r = (0.085 + (0.062 - 0.085) * (y / h)) * radiusScale;
       dummy.position.copy(pointAt(y));
@@ -4238,7 +4800,7 @@ export function buildWorld(scene: THREE.Scene): World {
       // Branches off the upper nodes, usually in pairs (one long,
       // one short, as bamboo does), arcing out then drooping
       // under their leaf sprays.
-      const branchCount = Math.round(4 + age * 4 + Math.random() * 2);
+      const branchCount = Math.round(6 + age * 6 + Math.random() * 2);
       let theta = Math.random() * Math.PI * 2;
       for (let j = 0; j < branchCount; j++) {
         theta += 1.9 + Math.random() * 1.6;
@@ -4247,11 +4809,11 @@ export function buildWorld(scene: THREE.Scene): World {
         for (let p = 0; p < pair; p++) {
           const th = theta + p * (0.5 + Math.random() * 0.7);
           const phi = 0.35 + Math.random() * 0.45;
-          const len = (0.65 + Math.random() * 0.6) * (0.7 + age * 0.45) * (p === 0 ? 1 : 0.62);
+          const len = (0.9 + Math.random() * 0.8) * (0.75 + age * 0.55) * (p === 0 ? 1 : 0.62);
           const base = pointAt(y0);
           const joint = new THREE.Vector3(
             base.x + Math.cos(th) * Math.cos(phi) * len * 0.55,
-            y0 + Math.sin(phi) * len * 0.55,
+            baseY + y0 + Math.sin(phi) * len * 0.55,
             base.z + Math.sin(th) * Math.cos(phi) * len * 0.55,
           );
           const phi2 = phi - 0.55 - Math.random() * 0.3;
@@ -4264,14 +4826,14 @@ export function buildWorld(scene: THREE.Scene): World {
           bambooBranches.push({ from: base, to: joint, radius: br });
           bambooBranches.push({ from: joint, to: tip, radius: br * 0.7 });
           const lightness = 0.17 + (y0 / h) * 0.07;
-          bambooSpray(joint.x, joint.y, joint.z, th, 4, 0.42, lightness);
-          bambooSpray(tip.x, tip.y, tip.z, th, 6, 0.5, lightness + 0.015);
+          bambooSpray(joint.x, joint.y, joint.z, th, 4, 0.58, lightness);
+          bambooSpray(tip.x, tip.y, tip.z, th, 6, 0.68, lightness + 0.015);
         }
       }
       // Crown spray swallowing the culm tip, leaning with it.
       const top = pointAt(h - 0.08);
-      bambooSpray(top.x, top.y, top.z, leanDir, 8, 0.52, 0.24);
-      bambooSpray(top.x, top.y - 0.22, top.z, leanDir + 2.2, 5, 0.46, 0.21);
+      bambooSpray(top.x, top.y, top.z, leanDir, 8, 0.72, 0.24);
+      bambooSpray(top.x, top.y - 0.3, top.z, leanDir + 2.2, 5, 0.62, 0.21);
     }
     // Low sasa tuft at singing height; ササキリ sits on these, so
     // the tuft is recorded as a perch surface, unchanged. The
@@ -4281,7 +4843,7 @@ export function buildWorld(scene: THREE.Scene): World {
     // deliberately no solid core, so it reads as sasa foliage
     // rather than a round green ball.
     const lowX = x + (Math.random() - 0.5) * 0.5;
-    const lowY = 0.78 + Math.random() * 0.3;
+    const lowY = baseY + 0.78 + Math.random() * 0.3;
     const lowZ = z + (Math.random() - 0.5) * 0.5;
     const sasaStems = 7 + Math.floor(Math.random() * 3);
     for (let sIdx = 0; sIdx < sasaStems; sIdx++) {
@@ -4297,7 +4859,9 @@ export function buildWorld(scene: THREE.Scene): World {
       const midZ = baseZ + Math.sin(ang) * leanOut * 0.4;
       const tipX = baseX + Math.cos(ang) * leanOut;
       const tipZ = baseZ + Math.sin(ang) * leanOut;
-      const stemBase = new THREE.Vector3(baseX, 0, baseZ);
+      const stemBase = new THREE.Vector3(
+        baseX, terrainHeight(baseX, baseZ) - 0.02, baseZ,
+      );
       const stemMid = new THREE.Vector3(midX, topY * 0.55, midZ);
       const stemTip = new THREE.Vector3(tipX, topY, tipZ);
       bambooBranches.push({ from: stemBase, to: stemMid, radius: 0.011 });
@@ -4357,25 +4921,28 @@ export function buildWorld(scene: THREE.Scene): World {
   // ground. Flat enough to walk over without reading as an
   // obstacle.
   {
-    const litterCount = 460;
+    const litterCount = 720;
     const litter = new THREE.InstancedMesh(bambooLeafGeo, bambooLeafMat, litterCount);
     const d = new THREE.Object3D();
     d.rotation.order = "YXZ";
     for (let i = 0; i < litterCount; i++) {
-      let lx: number;
-      let lz: number;
-      if (Math.random() < 0.7) {
-        const c = clumps[Math.floor(Math.random() * clumps.length)] as { x: number; z: number };
-        lx = c.x + (Math.random() + Math.random() - 1) * 1.7;
-        lz = c.z + (Math.random() + Math.random() - 1) * 2.1;
-      } else {
-        lx = -20.8 + Math.random() * 6.6;
-        lz = 12.8 + Math.random() * 9.6;
+      let lx = BAMBOO_AREA.cx;
+      let lz = BAMBOO_AREA.cz;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        if (Math.random() < 0.7 && clumps.length > 0) {
+          const c = clumps[Math.floor(Math.random() * clumps.length)] as { x: number; z: number };
+          lx = c.x + (Math.random() + Math.random() - 1) * 1.7;
+          lz = c.z + (Math.random() + Math.random() - 1) * 2.1;
+        } else {
+          lx = BAMBOO_AREA.cx + (Math.random() * 2 - 1) * BAMBOO_AREA.rx;
+          lz = BAMBOO_AREA.cz + (Math.random() * 2 - 1) * BAMBOO_AREA.rz;
+        }
+        if (blobNormDist(BAMBOO_AREA, lx, lz) < 1.02) break;
       }
       d.position.set(
-        Math.min(-14.0, Math.max(-21.0, lx)),
-        0.015 + Math.random() * 0.02,
-        Math.min(22.6, Math.max(12.6, lz)),
+        lx,
+        terrainHeight(lx, lz) + 0.015 + Math.random() * 0.02,
+        lz,
       );
       d.rotation.set(
         (Math.random() - 0.5) * 0.35,
@@ -4483,9 +5050,13 @@ export function buildWorld(scene: THREE.Scene): World {
   addBush(-5, 23.5, 1.1);
   addBush(5.5, -17.3, 1.0); // north of the forest path (was on its edge)
   // East expansion (v0.8.0): thicket across the east forest edge,
-  // a loose diagonal thicket line along the old field's east
+  // a loose diagonal thicket line along the west field's east
   // side, and scattered meadow bushes — all clear of the east
-  // path and the crop fields (inCropField in scatterBush).
+  // path, the crop field, and (v0.8.3) the 藪 / bamboo grove /
+  // pond, whose interiors have their own vegetation and no
+  // bush colliders to wedge the player.
+  const clearOfEastZones = (x: number, z: number) =>
+    inBushThicket(x, z, 0.7) || inBambooGrove(x, z, 0.5) || inPond(x, z, 0.9);
   for (let i = 0; i < 13; i++) scatterBush(26, 46, -24, -15);
   for (let i = 0; i < 9; i++) {
     const t = i / 8;
@@ -4495,9 +5066,14 @@ export function buildWorld(scene: THREE.Scene): World {
     );
   }
   for (let i = 0; i < 14; i++) {
-    // Clear of the east path and the crop fields (the old
-    // sideways shove could land back on the path).
-    scatterBush(24.5, 47, -12, 24, "thicket", true);
+    scatterBush(24.5, 47, -12, 24, "thicket", true, clearOfEastZones);
+  }
+  // Undergrowth inside the walkable east forest (v0.8.3), not
+  // recorded as perch surfaces, like the mountain forest's.
+  for (let i = 0; i < 16; i++) {
+    scatterBush(36.5, 47.4, -24.5, 19, "thicket", false, (x, z) =>
+      !inEastForest(x, z) || clearOfEastZones(x, z),
+    );
   }
   // Undergrowth in the walkable mountain forest. Not recorded as
   // perch surfaces: the thicket singers keep to their established
@@ -4512,17 +5088,24 @@ export function buildWorld(scene: THREE.Scene): World {
   addBush(18.8, 15, 1.0, "garden");
   addBush(21.5, 15.2, 1.05, "garden");
 
-  // Paddy fields, southwest of the southern extension: two plots
-  // of shallow water and rice divided by levees （コバネイナゴ
-  // country). The player can wade in; the levees are low ridges.
+  // Paddy fields along the southwest river (v0.8.3): a
+  // two-by-two terrace of shallow water and rice divided by levees
+  // （コバネイナゴ country), extended north over the ground the
+  // bamboo grove vacated. The player can wade in with boots;
+  // the levees are low ridges.
+  // The plots step down from the northeast (top, fed by the
+  // irrigation channel from the west river) to the southwest
+  // (bottom, draining back to the river): water, rice and
+  // levee crests all sit at each plot's own level, the levees
+  // between plots are the banks of the steps, and small
+  // sluice flows drop from each plot to the next lower one.
   // Rice grows in planted rows of hills, each hill a fan of
   // arching blades (one instanced tuft geometry) standing out of
-  // the water with a dark mud collar at its base, so the plots
-  // read as 田んぼ from above and from the levee. The water is a
-  // pale sky-reflecting sheet over the painted mud; the levees
-  // are rounded grassy ridges with a worn crest, not boxes.
-  // Perch surfaces (every few hills, same height and radii) and
-  // the wading area are unchanged.
+  // the water with a dark mud collar at its base, dense and
+  // green enough that in summer the water barely shows between
+  // the hills. The levees are narrow, low, muted-olive ridges,
+  // not bright bands. Perch surfaces are recorded every few
+  // hills in every plot, at that plot's height.
   const riceTuftGeo = (() => {
     // One rice hill: a dozen blades rooting in one crown, rising
     // then arching outward, tips drooping. Vertex colours run
@@ -4531,14 +5114,14 @@ export function buildWorld(scene: THREE.Scene): World {
     const positions: number[] = [];
     const colors: number[] = [];
     const indices: number[] = [];
-    const blades = 13;
+    const blades = 15;
     const segs = 4;
     for (let b = 0; b < blades; b++) {
       const azimuth = (b / blades) * Math.PI * 2 + rand() * 0.7;
-      const inner = b < 4;
+      const inner = b < 5;
       const len = inner ? 0.62 + rand() * 0.14 : 0.5 + rand() * 0.18;
       const reach = inner ? 0.1 + rand() * 0.08 : 0.2 + rand() * 0.14;
-      const width = 0.034 + rand() * 0.014;
+      const width = 0.04 + rand() * 0.016;
       const cosA = Math.cos(azimuth);
       const sinA = Math.sin(azimuth);
       const base = positions.length / 3;
@@ -4554,14 +5137,16 @@ export function buildWorld(scene: THREE.Scene): World {
           cosA * r - tx * w, y, sinA * r - tz * w,
           cosA * r + tx * w, y, sinA * r + tz * w,
         );
-        // Real greens in the vertex colours (dark base to
-        // yellow-green tip); instance colours stay pale, so
-        // the autumn material tint multiplies through to gold
-        // instead of being cancelled by a saturated green
-        // instance colour (v0.7.3: rice never ripened).
-        const cr = 0.19 + t * 0.31;
-        const cg = 0.35 + t * 0.31;
-        const cb = 0.12 + t * 0.14;
+        // Real greens in the vertex colours (dark base to a
+        // fresh green tip — the old pale yellow-green tip
+        // washed the whole plot out against the water);
+        // instance colours stay pale, so the autumn material
+        // tint multiplies through to gold instead of being
+        // cancelled by a saturated green instance colour
+        // (v0.7.3: rice never ripened).
+        const cr = 0.12 + t * 0.22;
+        const cg = 0.3 + t * 0.27;
+        const cb = 0.08 + t * 0.1;
         colors.push(cr, cg, cb, cr, cg, cb);
       }
       for (let s = 0; s < segs; s++) {
@@ -4592,16 +5177,19 @@ export function buildWorld(scene: THREE.Scene): World {
     canvas.height = 256;
     const g = canvas.getContext("2d") as CanvasRenderingContext2D;
     const rand = seededRandom(20261225);
-    // Pale grey-green, not teal: saturated blue-green here read
-    // as a dark blue sheet around the rice, especially against
-    // the gold autumn hills.
-    g.fillStyle = "#8ba79a";
+    // Muted grey-green, not teal and not pale: saturated
+    // blue-green read as a dark blue sheet around the rice,
+    // and the pale version showed as a bright grey-blue
+    // expanse between sparse hills. Deeper and greener now,
+    // so what little water shows through dense summer rice
+    // stays in the plot's own value range.
+    g.fillStyle = "#5d7a68";
     g.fillRect(0, 0, 256, 256);
     for (let i = 0; i < 90; i++) {
       const y = rand() * 256;
       const len = 30 + rand() * 120;
       const x = rand() * 256;
-      g.strokeStyle = `rgba(226,240,232,${0.05 + rand() * 0.13})`;
+      g.strokeStyle = `rgba(226,240,232,${0.03 + rand() * 0.08})`;
       g.lineWidth = 1 + rand() * 2.4;
       g.lineCap = "round";
       g.beginPath();
@@ -4630,153 +5218,502 @@ export function buildWorld(scene: THREE.Scene): World {
   })();
   const paddyWaterMat = new THREE.MeshStandardMaterial({
     map: paddyWaterTex,
-    color: "#dde8de",
-    roughness: 0.12,
-    metalness: 0.02,
+    color: "#aebfae",
+    // Rough enough that the sun never blows the sheet out to
+    // a white glare patch from the overhead camera.
+    roughness: 0.34,
+    metalness: 0,
     transparent: true,
-    opacity: 0.94,
+    opacity: 0.96,
   });
-  for (const [cx, w] of [
-    [-16.2, 5.6],
-    [-9.8, 5.6],
-  ] as const) {
-    const plot = new THREE.Mesh(new THREE.PlaneGeometry(w, 5.2), paddyWaterMat);
-    plot.rotation.x = -Math.PI / 2;
-    plot.position.set(cx, 0.032, 29.5);
-    plot.receiveShadow = true;
-    group.add(plot);
-  }
-  // Levees: rounded ridges with a grassy crest worn pale down the
-  // middle and muddy flanks, built as one profile swept along
-  // each run with a gentle wobble, then instanced by transform.
-  const leveeGeo = (() => {
-    const profile: readonly (readonly [number, number, number])[] = [
-      // [across -0.5..0.5, height 0..1, colour mix mud->grass]
-      [-0.5, 0, 0],
-      [-0.42, 0.42, 0.25],
-      [-0.3, 0.78, 0.7],
-      [-0.16, 0.97, 1],
-      [0, 1, 1],
-      [0.16, 0.97, 1],
-      [0.3, 0.78, 0.7],
-      [0.42, 0.42, 0.25],
-      [0.5, 0, 0],
+  // Plot outlines (v0.8.3): each plot's edge wanders instead
+  // of running ruler-straight. One wavy perimeter per plot drives its water sheet,
+  // its levee ridge and the grass on the crest, so all three
+  // wander together.
+  const plotPerimeter = (
+    plot: (typeof PADDY_PLOTS)[number],
+    inset: number,
+    seed: number,
+  ): { x: number; z: number }[] => {
+    const pts: { x: number; z: number }[] = [];
+    const corners: readonly (readonly [number, number])[] = [
+      [plot.x0 + inset, plot.z0 + inset],
+      [plot.x1 - inset, plot.z0 + inset],
+      [plot.x1 - inset, plot.z1 - inset],
+      [plot.x0 + inset, plot.z1 - inset],
+    ];
+    for (let e = 0; e < 4; e++) {
+      const [ax, az] = corners[e]!;
+      const [bx, bz] = corners[(e + 1) % 4]!;
+      const len = Math.hypot(bx - ax, bz - az);
+      const steps = Math.max(4, Math.round(len / 0.55));
+      // Outward normal of this edge (perimeter runs clockwise
+      // seen from above with z south, so outward is left of travel
+      // in xz when y is up... verified by the sign checks below).
+      const nx = (bz - az) / len;
+      const nz = -(bx - ax) / len;
+      for (let i = 0; i < steps; i++) {
+        const t = i / steps;
+        const wob =
+          (Math.sin(t * 9.1 + seed + e * 2.7) * 0.07 +
+            Math.sin(t * 21.3 + seed * 1.7 + e) * 0.03) *
+          Math.sin(Math.PI * t);
+        pts.push({
+          x: ax + (bx - ax) * t + nx * wob,
+          z: az + (bz - az) * t + nz * wob,
+        });
+      }
+    }
+    return pts;
+  };
+  PADDY_PLOTS.forEach((plot, plotIdx) => {
+    const rim = plotPerimeter(plot, 0.02, plotIdx * 3.1 + 1);
+    const cx = (plot.x0 + plot.x1) / 2;
+    const cz = (plot.z0 + plot.z1) / 2;
+    const waterY = plot.level + 0.032;
+    const positions: number[] = [cx, waterY, cz];
+    const uvs: number[] = [cx * 0.16, cz * 0.16];
+    const indices: number[] = [];
+    rim.forEach((pt, i) => {
+      positions.push(pt.x, waterY, pt.z);
+      uvs.push(pt.x * 0.16, pt.z * 0.16);
+      const next = (i + 1) % rim.length;
+      // Fan winding facing up (+Y).
+      indices.push(0, next + 1, i + 1);
+    });
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    geo.computeVertexNormals();
+    const water = new THREE.Mesh(geo, paddyWaterMat);
+    water.receiveShadow = true;
+    group.add(water);
+  });
+  // Levees: narrow, low ridges with a muted grassy crest and
+  // muddy flanks, one profile swept along each plot's wavy
+  // perimeter (v0.8.3), merged into one mesh. The sweep takes
+  // its height from terrainHeight — the same stepped field
+  // the player walks — so between two plots the ridge is the
+  // bank of the step: crest by the upper plot's water, face
+  // falling to the lower plot. The old 0.9m-wide, 22cm-high,
+  // bright yellow-green ridges read as paths from above.
+  {
+    const profile: readonly (readonly [number, number])[] = [
+      // [across -0.3..0.3 m, colour mix mud->grass]
+      [-0.3, 0],
+      [-0.22, 0.2],
+      [-0.13, 0.55],
+      [-0.05, 0.9],
+      [0.03, 1],
+      [0.11, 0.9],
+      [0.2, 0.55],
+      [0.3, 0.15],
     ];
     const rand = seededRandom(20261226);
-    const lenSegs = 28;
     const positions: number[] = [];
     const colors: number[] = [];
     const indices: number[] = [];
-    const mud = new THREE.Color("#6b6a48");
-    const grass = new THREE.Color("#8aa85c");
-    const worn = new THREE.Color("#a8a468");
+    const mud = new THREE.Color("#605a3e");
+    const grass = new THREE.Color("#71804a");
+    const worn = new THREE.Color("#82855a");
     const c = new THREE.Color();
-    for (let i = 0; i <= lenSegs; i++) {
-      const t = i / lenSegs;
-      const wobble = Math.sin(t * 17.3) * 0.012 + Math.sin(t * 41.7) * 0.006;
-      const heightScale = 1 + Math.sin(t * 23.1 + 1.7) * 0.07;
-      for (const [across, height, mix] of profile) {
-        positions.push(
-          t - 0.5,
-          height * heightScale,
-          across + wobble * (1 - Math.abs(across) * 2),
-        );
-        c.copy(mud).lerp(grass, mix);
-        if (Math.abs(across) < 0.17) c.lerp(worn, 0.45);
-        const shade = 0.92 + rand() * 0.14;
-        colors.push(c.r * shade, c.g * shade, c.b * shade);
+    PADDY_PLOTS.forEach((plot, plotIdx) => {
+      const rim = plotPerimeter(plot, -0.08, plotIdx * 3.1 + 1);
+      const base = positions.length / 3;
+      rim.forEach((pt, i) => {
+        const prev = rim[(i + rim.length - 1) % rim.length]!;
+        const next = rim[(i + 1) % rim.length]!;
+        let tx = next.x - prev.x;
+        let tz = next.z - prev.z;
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl;
+        tz /= tl;
+        // Across direction, perpendicular to travel.
+        const ax = tz;
+        const az = -tx;
+        for (const [across, mix] of profile) {
+          const px = pt.x + ax * across;
+          const pz = pt.z + az * across;
+          // A centimetre proud of the terrain field so the
+          // coarser ground mesh never pokes through, tucking
+          // under at both edges (water side and meadow side).
+          const tuck = Math.pow(Math.abs(across) / 0.3, 2) * 0.03;
+          positions.push(px, terrainHeight(px, pz) + 0.015 - tuck, pz);
+          c.copy(mud).lerp(grass, mix);
+          if (Math.abs(across) < 0.09) c.lerp(worn, 0.35);
+          const shade = 0.92 + rand() * 0.14;
+          colors.push(c.r * shade, c.g * shade, c.b * shade);
+        }
+      });
+      const cols = profile.length;
+      for (let i = 0; i < rim.length; i++) {
+        const next = (i + 1) % rim.length;
+        for (let j = 0; j < cols - 1; j++) {
+          const a = base + i * cols + j;
+          const b = base + next * cols + j;
+          indices.push(a, a + 1, b, a + 1, b + 1, b);
+        }
       }
-    }
-    const cols = profile.length;
-    for (let i = 0; i < lenSegs; i++) {
-      for (let j = 0; j < cols - 1; j++) {
-        const a = i * cols + j;
-        // Winding must face up (+Y): length runs +X and the
-        // profile runs +Z, so (a, a+1, a+cols). The old order
-        // faced down — with front-side culling the ridge was
-        // invisible from above and the dark painted mud showed
-        // through as a near-black frame around the paddy.
-        indices.push(a, a + 1, a + cols, a + 1, a + cols + 1, a + cols);
-      }
-    }
+    });
     const geo = new THREE.BufferGeometry();
     geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
     geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
     geo.setIndex(indices);
     geo.computeVertexNormals();
-    return geo;
-  })();
-  const leveeMat = new THREE.MeshStandardMaterial({
-    vertexColors: true,
-    roughness: 1,
-    flatShading: true,
-  });
-  const leveeRuns: { cx: number; cz: number; len: number; rotY: number }[] = [
-    { cx: -13, cz: 26.8, len: 13.4, rotY: 0 },
-    { cx: -13, cz: 32.2, len: 13.4, rotY: 0 },
-    { cx: -19.4, cz: 29.5, len: 6.1, rotY: Math.PI / 2 },
-    { cx: -13, cz: 29.5, len: 6.1, rotY: Math.PI / 2 },
-    { cx: -6.6, cz: 29.5, len: 6.1, rotY: Math.PI / 2 },
-  ];
-  for (const run of leveeRuns) {
-    const levee = new THREE.Mesh(leveeGeo, leveeMat);
-    levee.position.set(run.cx, 0, run.cz);
-    levee.rotation.y = run.rotY;
-    levee.scale.set(run.len, 0.22, 0.9);
-    levee.castShadow = true;
-    levee.receiveShadow = true;
-    group.add(levee);
+    const levees = new THREE.Mesh(
+      geo,
+      new THREE.MeshStandardMaterial({
+        vertexColors: true,
+        roughness: 1,
+        flatShading: true,
+        side: THREE.DoubleSide,
+      }),
+    );
+    levees.castShadow = true;
+    levees.receiveShadow = true;
+    group.add(levees);
   }
-  // A little wooden sluice board where water lets in at the
-  // middle levee's north end — the one man-made note in the
-  // paddy. Visual only; the levee stays walkable as before.
+  // Irrigation channel banks, the water running in it, the
+  // sluice flows dropping from plot to plot, and the drain
+  // back to the river. The bank mesh sweeps the same
+  // cross-section terrainHeight carries, so the embankment
+  // the eye sees is the ground the player walks. All the
+  // moving water is one merged ribbon mesh; wooden sluice
+  // boards mark each 水口 where water crosses a levee.
+  // Visual only; levees and banks stay walkable, no colliders.
   {
-    const woodMat = new THREE.MeshStandardMaterial({
-      color: "#8a6b4a",
-      roughness: 1,
-      flatShading: true,
-    });
-    const board = new THREE.Mesh(new THREE.BoxGeometry(0.55, 0.3, 0.05), woodMat);
-    board.position.set(-13, 0.16, 27.05);
-    board.rotation.x = -0.12;
-    board.castShadow = true;
-    group.add(board);
-    for (const dx of [-0.3, 0.3]) {
-      const post = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.42, 0.07), woodMat);
-      post.position.set(-13 + dx, 0.18, 27.05);
-      post.castShadow = true;
-      group.add(post);
+    // Sample a polyline every ~step metres with its 0..1
+    // fraction along the whole line.
+    const sampleLine = (
+      pts: readonly (readonly [number, number])[],
+      step: number,
+    ): { x: number; z: number; t: number; dx: number; dz: number }[] => {
+      const out: { x: number; z: number; t: number; dx: number; dz: number }[] = [];
+      let total = 0;
+      for (let i = 0; i < pts.length - 1; i++) {
+        total += Math.hypot(pts[i + 1]![0] - pts[i]![0], pts[i + 1]![1] - pts[i]![1]);
+      }
+      let walked = 0;
+      for (let i = 0; i < pts.length - 1; i++) {
+        const [ax, az] = pts[i]!;
+        const [bx, bz] = pts[i + 1]!;
+        const len = Math.hypot(bx - ax, bz - az);
+        const steps = Math.max(1, Math.round(len / step));
+        for (let s = i === 0 ? 0 : 1; s <= steps; s++) {
+          const u = s / steps;
+          out.push({
+            x: ax + (bx - ax) * u,
+            z: az + (bz - az) * u,
+            t: (walked + len * u) / total,
+            dx: (bx - ax) / len,
+            dz: (bz - az) / len,
+          });
+        }
+        walked += len;
+      }
+      return out;
+    };
+
+    // Channel banks: earthy inner faces, grassy crest,
+    // apron fading to meadow green.
+    {
+      const offsets = [
+        -1.05, -0.8, -0.55, -0.38, -0.26, -0.18,
+        0.18, 0.26, 0.38, 0.55, 0.8, 1.05,
+      ] as const;
+      const bed = new THREE.Color("#4f4c36");
+      const earth = new THREE.Color("#665f42");
+      const crest = new THREE.Color("#71804a");
+      const apron = new THREE.Color("#71804a");
+      const c = new THREE.Color();
+      const positions: number[] = [];
+      const colors: number[] = [];
+      const indices: number[] = [];
+      const samples = sampleLine(PADDY_CHANNEL, 0.6);
+      samples.forEach((s, i) => {
+        // Across direction, perpendicular to travel.
+        const ax = s.dz;
+        const az = -s.dx;
+        const wob = 1 + Math.sin(i * 1.7) * 0.06;
+        for (const off of offsets) {
+          const px = s.x + ax * off * wob;
+          const pz = s.z + az * off * wob;
+          const tuck = Math.pow(Math.abs(off) / 1.05, 2) * 0.025;
+          positions.push(
+            px,
+            channelHeight(Math.abs(off), s.t) + 0.015 - tuck,
+            pz,
+          );
+          const a = Math.abs(off);
+          if (a < 0.26) c.copy(bed).lerp(earth, a / 0.26);
+          else if (a < 0.45) c.copy(earth).lerp(crest, (a - 0.26) / 0.19);
+          else c.copy(crest).lerp(apron, Math.min(1, (a - 0.45) / 0.6));
+          const shade = 0.94 + Math.sin(i * 2.3 + off * 4) * 0.05;
+          colors.push(c.r * shade, c.g * shade, c.b * shade);
+        }
+        if (i > 0) {
+          const cols = offsets.length;
+          const base = (i - 1) * cols;
+          for (let j = 0; j < cols - 1; j++) {
+            const a = base + j;
+            const b = base + cols + j;
+            indices.push(a, a + 1, b, a + 1, b + 1, b);
+          }
+        }
+      });
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
+      geo.setAttribute("color", new THREE.Float32BufferAttribute(colors, 3));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      const banks = new THREE.Mesh(
+        geo,
+        new THREE.MeshStandardMaterial({
+          vertexColors: true,
+          roughness: 1,
+          flatShading: true,
+          side: THREE.DoubleSide,
+        }),
+      );
+      banks.castShadow = true;
+      banks.receiveShadow = true;
+      group.add(banks);
+    }
+
+    // Moving water: channel surface, sluice flows between
+    // plots, inlet and drain — one ribbon mesh, paler and
+    // glossier than the standing plot water.
+    const flowPositions: number[] = [];
+    const flowUvs: number[] = [];
+    const flowIndices: number[] = [];
+    const addRibbon = (
+      pts: readonly { x: number; y: number; z: number }[],
+      width: number,
+    ) => {
+      const base = flowPositions.length / 3;
+      let along = 0;
+      pts.forEach((pt, i) => {
+        const prev = pts[Math.max(0, i - 1)]!;
+        const next = pts[Math.min(pts.length - 1, i + 1)]!;
+        let tx = next.x - prev.x;
+        let tz = next.z - prev.z;
+        const tl = Math.hypot(tx, tz) || 1;
+        tx /= tl;
+        tz /= tl;
+        if (i > 0) {
+          along += Math.hypot(pt.x - prev.x, pt.z - prev.z);
+        }
+        const ax = tz;
+        const az = -tx;
+        flowPositions.push(
+          pt.x - (ax * width) / 2, pt.y, pt.z - (az * width) / 2,
+          pt.x + (ax * width) / 2, pt.y, pt.z + (az * width) / 2,
+        );
+        flowUvs.push(0, along * 1.6, 1, along * 1.6);
+        if (i > 0) {
+          const a = base + (i - 1) * 2;
+          flowIndices.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+        }
+      });
+    };
+    // Channel water, intake to the top plot's north levee,
+    // with a short intake stream running down the bank into
+    // the river so the connection has no gap.
+    addRibbon(
+      [
+        { x: -24.5, y: -0.36, z: 11.85 },
+        { x: -23.9, y: -0.12, z: 12.05 },
+        { x: -23.35, y: 0.08, z: 12.2 },
+        ...sampleLine(PADDY_CHANNEL, 0.6).map((s) => ({
+          x: s.x,
+          y: channelWaterY(s.t) * channelScale(s.t) + 0.012,
+          z: s.z,
+        })),
+      ],
+      0.44,
+    );
+    // Sluice flows: [points from upper water to lower water].
+    // Each arcs over the upper plot's crest, then falls down
+    // the bank; boards (below) mask where it crosses the
+    // lower plot's crest.
+    const flows: readonly (readonly { x: number; y: number; z: number }[])[] = [
+      // Inlet: channel into the northeast (top) plot.
+      [
+        { x: -11.7, y: 0.5, z: 15.0 },
+        { x: -11.7, y: 0.578, z: 15.38 },
+        { x: -11.7, y: 0.505, z: 15.78 },
+        { x: -11.7, y: 0.476, z: 16.2 },
+      ],
+      // Northeast -> northwest.
+      [
+        { x: -13.9, y: 0.476, z: 18.6 },
+        { x: -14.1, y: 0.578, z: 18.6 },
+        { x: -14.36, y: 0.42, z: 18.6 },
+        { x: -14.62, y: 0.32, z: 18.6 },
+        { x: -14.92, y: 0.258, z: 18.6 },
+      ],
+      // Northeast -> southeast.
+      [
+        { x: -11.3, y: 0.476, z: 22.0 },
+        { x: -11.3, y: 0.578, z: 22.18 },
+        { x: -11.3, y: 0.41, z: 22.52 },
+        { x: -11.3, y: 0.32, z: 22.86 },
+        { x: -11.3, y: 0.258, z: 23.2 },
+      ],
+      // Northwest -> southwest (the old sluice board's spot).
+      [
+        { x: -17.4, y: 0.258, z: 21.68 },
+        { x: -17.4, y: 0.372, z: 21.88 },
+        { x: -17.4, y: 0.17, z: 22.28 },
+        { x: -17.4, y: 0.145, z: 22.62 },
+        { x: -17.4, y: 0.04, z: 22.98 },
+      ],
+      // Southeast -> southwest.
+      [
+        { x: -13.68, y: 0.258, z: 26.2 },
+        { x: -13.9, y: 0.372, z: 26.2 },
+        { x: -14.2, y: 0.205, z: 26.2 },
+        { x: -14.52, y: 0.145, z: 26.2 },
+        { x: -14.88, y: 0.04, z: 26.2 },
+      ],
+      // Drain: southwest plot out to the river.
+      [
+        { x: -19.88, y: 0.04, z: 27.6 },
+        { x: -20.12, y: 0.142, z: 27.68 },
+        { x: -20.7, y: 0.02, z: 27.95 },
+        { x: -21.5, y: -0.12, z: 28.25 },
+        { x: -22.4, y: -0.3, z: 28.7 },
+        { x: -23.15, y: -0.372, z: 29.02 },
+      ],
+    ];
+    for (const flow of flows) addRibbon(flow, 0.24);
+    {
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.Float32BufferAttribute(flowPositions, 3));
+      geo.setAttribute("uv", new THREE.Float32BufferAttribute(flowUvs, 2));
+      geo.setIndex(flowIndices);
+      geo.computeVertexNormals();
+      const flowMat = paddyWaterMat.clone();
+      flowMat.color.set("#d4e4d2");
+      flowMat.opacity = 0.92;
+      flowMat.roughness = 0.2;
+      flowMat.side = THREE.DoubleSide;
+      const flowMesh = new THREE.Mesh(geo, flowMat);
+      flowMesh.receiveShadow = true;
+      group.add(flowMesh);
+    }
+    // Foam where each fall lands in the lower plot.
+    {
+      const foamGeo = new THREE.CircleGeometry(0.17, 12);
+      foamGeo.rotateX(-Math.PI / 2);
+      const foamMat = new THREE.MeshStandardMaterial({
+        color: "#eef4ea",
+        roughness: 0.4,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      });
+      for (const flow of flows.slice(0, 5)) {
+        const end = flow[flow.length - 1]!;
+        const foam = new THREE.Mesh(foamGeo, foamMat);
+        foam.position.set(end.x, end.y + 0.006, end.z);
+        foam.scale.set(1, 1, 0.75);
+        foam.renderOrder = 2;
+        group.add(foam);
+      }
+    }
+    // Wooden sluice boards at the intake and each 水口: a
+    // board across the flow with a post at either end,
+    // angled across the direction the water runs.
+    {
+      const woodMat = new THREE.MeshStandardMaterial({
+        color: "#8a6b4a",
+        roughness: 1,
+        flatShading: true,
+      });
+      const addSluice = (
+        x: number, z: number, dirX: number, dirZ: number, width = 0.52,
+      ) => {
+        const y = terrainHeight(x, z);
+        const angle = Math.atan2(dirX, dirZ);
+        const board = new THREE.Mesh(
+          new THREE.BoxGeometry(width, 0.26, 0.05),
+          woodMat,
+        );
+        board.position.set(x, y + 0.04, z);
+        board.rotation.y = angle;
+        board.castShadow = true;
+        group.add(board);
+        for (const side of [-1, 1] as const) {
+          const post = new THREE.Mesh(
+            new THREE.BoxGeometry(0.07, 0.42, 0.07),
+            woodMat,
+          );
+          // Posts stand at the board's ends: across the flow.
+          const ax = dirZ;
+          const az = -dirX;
+          const dl = Math.hypot(ax, az) || 1;
+          post.position.set(
+            x + (ax / dl) * side * (width / 2 + 0.04),
+            y + 0.14,
+            z + (az / dl) * side * (width / 2 + 0.04),
+          );
+          post.castShadow = true;
+          group.add(post);
+        }
+      };
+      addSluice(-22.45, 12.48, 1.6, 0.5, 0.72); // river intake
+      addSluice(-11.7, 15.38, 0, 1); // inlet to the top plot
+      addSluice(-14.1, 18.6, -1, 0); // northeast -> northwest
+      addSluice(-11.3, 22.18, 0, 1); // northeast -> southeast
+      addSluice(-17.4, 21.88, 0, 1); // northwest -> southwest
+      addSluice(-13.9, 26.2, -1, 0); // southeast -> southwest
+      addSluice(-20.12, 27.68, -1, 0.3); // drain outlet
     }
   }
-  // Rice hills in planted rows. Rows run north-south in each
-  // plot with only a whisper of jitter — planted, not scattered —
-  // and the odd hill missing, as real transplanting leaves.
-  interface RiceHill { x: number; z: number; s: number; sy: number }
+  // Rice hills in planted rows in all four plots. Row direction
+  // alternates by plot, with only a whisper of jitter — planted,
+  // not scattered — and the odd hill missing, as real
+  // transplanting leaves.
+  interface RiceHill {
+    x: number; z: number; s: number; sy: number; level: number;
+  }
   const riceHills: RiceHill[] = [];
-  for (const plotCx of [-16.2, -9.8]) {
-    for (let col = 0; col < 9; col++) {
-      for (let row = 0; row < 8; row++) {
-        if (Math.random() < 0.035) continue;
+  PADDY_PLOTS.forEach((plot, plotIdx) => {
+    const eastWest = plotIdx % 2 === 1;
+    const u0 = eastWest ? plot.z0 : plot.x0;
+    const u1 = eastWest ? plot.z1 : plot.x1;
+    const v0 = eastWest ? plot.x0 : plot.z0;
+    const v1 = eastWest ? plot.x1 : plot.z1;
+    // ~0.5m spacing (was ~0.62m): at summer height the hills
+    // meet and the water barely shows between them.
+    for (let u = u0 + 0.42; u < u1 - 0.28; u += 0.5) {
+      for (let v = v0 + 0.42; v < v1 - 0.28; v += 0.49) {
+        if (Math.random() < 0.025) continue;
+        const jx = (Math.random() - 0.5) * 0.08;
+        const jz = (Math.random() - 0.5) * 0.08;
         riceHills.push({
-          x: plotCx - 2.48 + col * 0.62 + (Math.random() - 0.5) * 0.09,
-          z: 27.35 + row * 0.61 + (Math.random() - 0.5) * 0.09,
-          s: 1.12 + Math.random() * 0.4,
-          sy: 1.0 + Math.random() * 0.38,
+          x: (eastWest ? v : u) + jx,
+          z: (eastWest ? u : v) + jz,
+          s: 1.22 + Math.random() * 0.42,
+          sy: 1.05 + Math.random() * 0.4,
+          level: plot.level,
         });
       }
     }
-  }
+  });
   {
     const rice = new THREE.InstancedMesh(riceTuftGeo, riceLeafMat, riceHills.length);
-    const mudGeo = new THREE.CircleGeometry(0.13, 9);
+    const mudGeo = new THREE.CircleGeometry(0.095, 9);
     mudGeo.rotateX(-Math.PI / 2);
     const mudCollars = new THREE.InstancedMesh(
       mudGeo,
-      new THREE.MeshStandardMaterial({ color: "#57634c", roughness: 0.6 }),
+      new THREE.MeshStandardMaterial({ color: "#4c5a42", roughness: 0.6 }),
       riceHills.length,
     );
     riceHills.forEach((hill, i) => {
-      dummy.position.set(hill.x, 0.02, hill.z);
+      dummy.position.set(hill.x, hill.level + 0.015, hill.z);
       dummy.rotation.set(
         (Math.random() - 0.5) * 0.09,
         Math.random() * Math.PI * 2,
@@ -4786,27 +5723,26 @@ export function buildWorld(scene: THREE.Scene): World {
       dummy.updateMatrix();
       rice.setMatrixAt(i, dummy.matrix);
       clusterColor.setHSL(
-        0.232 + Math.random() * 0.032,
-        0.16 + Math.random() * 0.1,
-        0.84 + Math.random() * 0.12,
+        0.235 + Math.random() * 0.03,
+        0.24 + Math.random() * 0.1,
+        0.72 + Math.random() * 0.12,
       );
       rice.setColorAt(i, clusterColor);
-      dummy.position.set(hill.x, 0.04, hill.z);
+      dummy.position.set(hill.x, hill.level + 0.036, hill.z);
       dummy.rotation.set(0, Math.random() * Math.PI, 0);
       dummy.scale.set(hill.s, 1, hill.s * (0.8 + Math.random() * 0.35));
       dummy.updateMatrix();
       mudCollars.setMatrixAt(i, dummy.matrix);
       // Every few hills is a perch surface: コバネイナゴ sits on
-      // the rice by day and rests on it at night. Same height and
-      // radii as the old cone tufts.
+      // the rice by day and rests on it at night.
       if (i % 6 === 0) {
         perchSurfaces.push({
           kind: "rice",
           cx: hill.x,
-          cy: 0.42,
+          cy: hill.level + 0.46,
           cz: hill.z,
           rx: 0.2,
-          ry: 0.26,
+          ry: 0.28,
           rz: 0.2,
         });
       }
@@ -4820,24 +5756,35 @@ export function buildWorld(scene: THREE.Scene): World {
     mudCollars.receiveShadow = true;
     group.add(mudCollars);
   }
-  // Grass tufts along the levee crests and flanks, reusing the
-  // rice tuft at half size in a more olive tone, so the ridges
-  // are grassy rather than bare earth.
+  // Grass tufts along the levee crests and flanks and the
+  // channel banks, reusing the rice tuft at half size in a
+  // muted olive tone, so the ridges are grassy rather than
+  // bare earth — sparse and dark enough not to brighten the
+  // levees back into paths.
   {
     const spots: { x: number; y: number; z: number }[] = [];
-    for (const run of leveeRuns) {
-      const along = Math.floor(run.len / 0.42);
-      for (let i = 0; i <= along; i++) {
-        if (Math.random() < 0.22) continue;
-        const t = -run.len / 2 + (i / along) * run.len;
-        const side = (Math.random() - 0.5) * 0.5;
-        const cosR = Math.cos(run.rotY);
-        const sinR = Math.sin(run.rotY);
-        spots.push({
-          x: run.cx + t * cosR + side * sinR,
-          y: 0.15 - Math.abs(side) * 0.16,
-          z: run.cz - t * sinR + side * cosR,
-        });
+    PADDY_PLOTS.forEach((plot, plotIdx) => {
+      const rim = plotPerimeter(plot, -0.08, plotIdx * 3.1 + 1);
+      for (const pt of rim) {
+        if (Math.random() < 0.45) continue;
+        const x = pt.x + (Math.random() - 0.5) * 0.36;
+        const z = pt.z + (Math.random() - 0.5) * 0.36;
+        spots.push({ x, y: terrainHeight(x, z) - 0.03, z });
+      }
+    });
+    // Tufts on both channel banks, clear of the water.
+    for (let i = 0; i < PADDY_CHANNEL.length - 1; i++) {
+      const [ax, az] = PADDY_CHANNEL[i]!;
+      const [bx, bz] = PADDY_CHANNEL[i + 1]!;
+      const len = Math.hypot(bx - ax, bz - az);
+      const steps = Math.round(len / 0.55);
+      for (let s = 0; s <= steps; s++) {
+        if (Math.random() < 0.35) continue;
+        const u = steps === 0 ? 0 : s / steps;
+        const side = (Math.random() < 0.5 ? -1 : 1) * (0.42 + Math.random() * 0.22);
+        const x = ax + (bx - ax) * u + ((bz - az) / len) * side;
+        const z = az + (bz - az) * u - ((bx - ax) / len) * side;
+        spots.push({ x, y: terrainHeight(x, z) - 0.03, z });
       }
     }
     const leveeGrassMat = riceLeafMat.clone();
@@ -4849,14 +5796,14 @@ export function buildWorld(scene: THREE.Scene): World {
         Math.random() * Math.PI * 2,
         (Math.random() - 0.5) * 0.3,
       );
-      const s = 0.44 + Math.random() * 0.3;
+      const s = 0.38 + Math.random() * 0.26;
       dummy.scale.set(s * 1.25, s, s * 1.25);
       dummy.updateMatrix();
       leveeGrass.setMatrixAt(i, dummy.matrix);
       clusterColor.setHSL(
-        0.21 + Math.random() * 0.045,
-        0.2 + Math.random() * 0.12,
-        0.72 + Math.random() * 0.14,
+        0.21 + Math.random() * 0.04,
+        0.24 + Math.random() * 0.1,
+        0.58 + Math.random() * 0.12,
       );
       leveeGrass.setColorAt(i, clusterColor);
     });
@@ -5088,6 +6035,148 @@ export function buildWorld(scene: THREE.Scene): World {
   addKudzu(29, -18.4, 1.05);
   addKudzu(38.5, -18.8, 1.1);
   addKudzu(45.5, -16.5, 0.95);
+  // The 藪 (v0.8.3) on the old east field: low shrubs, vines
+  // and tall grass tangled 1-1.5m high over the whole blob, so
+  // the inside cannot be seen from outside. Clusters join the
+  // shared bush lists (instanced once, then spatial-chunked);
+  // vine leaves and stems join the kudzu lists. No colliders
+  // inside: with the 藪漕ぎウェア the player pushes through the
+  // foliage itself, and without it the game holds them at the
+  // blob's edge. Perch surfaces are recorded through the mass
+  // for the ツユムシ類・カネタタキ that sing from inside.
+  {
+    const centers: { x: number; y: number; z: number; r: number }[] = [];
+    for (let attempt = 0; attempt < 2600 && centers.length < 150; attempt++) {
+      const x = BUSH_AREA.cx + (Math.random() * 2 - 1) * BUSH_AREA.rx * 1.05;
+      const z = BUSH_AREA.cz + (Math.random() * 2 - 1) * BUSH_AREA.rz * 1.05;
+      if (blobNormDist(BUSH_AREA, x, z) > 0.99) continue;
+      if (inPond(x, z, 0.42)) continue;
+      if (centers.some((q) => Math.hypot(q.x - x, q.z - z) < 0.52)) continue;
+      const r = 0.52 + Math.random() * 0.34;
+      const y = 0.52 + Math.random() * 0.42;
+      centers.push({ x, y, z, r });
+    }
+    centers.forEach((cen, i) => {
+      const hue = 0.245 + Math.random() * 0.045;
+      addLeafClusters(
+        bushClusters, cen.x, cen.y, cen.z, cen.r, hue, 5, 0, 0.85,
+      );
+      // A woody stem or two from the ground into each mass.
+      bushTwigs.push({
+        from: new THREE.Vector3(
+          cen.x + (Math.random() - 0.5) * 0.3, 0.02,
+          cen.z + (Math.random() - 0.5) * 0.3,
+        ),
+        to: new THREE.Vector3(cen.x, cen.y - cen.r * 0.25, cen.z),
+        radius: 0.032,
+      });
+      if (i % 3 === 0) {
+        perchSurfaces.push({
+          kind: "bush",
+          cx: cen.x,
+          cy: cen.y,
+          cz: cen.z,
+          rx: cen.r * 0.92,
+          ry: cen.r * 0.72,
+          rz: cen.r * 0.92,
+        });
+      }
+    });
+    // Vine leaves over the whole tangled surface, and vine
+    // stems snaking between neighbouring masses.
+    for (let i = 0; i < 520; i++) {
+      const cen = centers[Math.floor(Math.random() * centers.length)]!;
+      const a = Math.random() * Math.PI * 2;
+      const lift = (Math.random() - 0.3) * cen.r;
+      const lx = cen.x + Math.cos(a) * cen.r * (0.55 + Math.random() * 0.45);
+      const lz = cen.z + Math.sin(a) * cen.r * (0.55 + Math.random() * 0.45);
+      if (inPond(lx, lz, 0.15)) continue;
+      clusterColor.setHSL(
+        0.25 + Math.random() * 0.04,
+        0.42 + Math.random() * 0.14,
+        0.17 + Math.random() * 0.1,
+      );
+      kudzuLeaves.push({
+        x: lx,
+        y: cen.y + lift,
+        z: lz,
+        yaw: Math.PI / 2 - a + (Math.random() - 0.5) * 0.9,
+        pitch: (Math.random() - 0.5) * 0.9,
+        roll: (Math.random() - 0.5) * 0.9,
+        len: 0.2 + Math.random() * 0.16,
+        color: clusterColor.clone(),
+      });
+    }
+    for (let i = 0; i < 70; i++) {
+      const a = centers[Math.floor(Math.random() * centers.length)]!;
+      const b = centers[Math.floor(Math.random() * centers.length)]!;
+      if (Math.hypot(a.x - b.x, a.z - b.z) > 2.2) continue;
+      const mid = new THREE.Vector3(
+        (a.x + b.x) / 2 + (Math.random() - 0.5) * 0.4,
+        Math.max(a.y, b.y) + 0.12 + Math.random() * 0.2,
+        (a.z + b.z) / 2 + (Math.random() - 0.5) * 0.4,
+      );
+      kudzuVines.push({
+        from: new THREE.Vector3(a.x, a.y + a.r * 0.4, a.z),
+        to: mid,
+        radius: 0.016,
+      });
+      kudzuVines.push({
+        from: mid,
+        to: new THREE.Vector3(b.x, b.y + b.r * 0.4, b.z),
+        radius: 0.014,
+      });
+    }
+    // The pond: a still sheet in a muddy hollow, ringed with
+    // reeds. Wadeable only with boots (WET_AREAS); the margin
+    // is where the waterside species sing.
+    const pondWater = new THREE.Mesh(
+      new THREE.CircleGeometry(1, 36),
+      paddyWaterMat,
+    );
+    pondWater.rotation.x = -Math.PI / 2;
+    pondWater.scale.set(POND.rx, POND.rz, 1);
+    pondWater.position.set(POND.cx, 0.035, POND.cz);
+    pondWater.receiveShadow = true;
+    group.add(pondWater);
+    const reedCount = 155;
+    const reeds = new THREE.InstancedMesh(
+      riceTuftGeo,
+      riceLeafMat.clone(),
+      reedCount,
+    );
+    const rd = new THREE.Object3D();
+    for (let i = 0; i < reedCount; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const rr = 1.02 + Math.random() * 0.3;
+      rd.position.set(
+        POND.cx + Math.cos(a) * POND.rx * rr,
+        0.0,
+        POND.cz + Math.sin(a) * POND.rz * rr,
+      );
+      rd.rotation.set(
+        (Math.random() - 0.5) * 0.24,
+        Math.random() * Math.PI * 2,
+        (Math.random() - 0.5) * 0.24,
+      );
+      const sc = 0.85 + Math.random() * 0.55;
+      rd.scale.set(sc, sc * (1.25 + Math.random() * 0.5), sc);
+      rd.updateMatrix();
+      reeds.setMatrixAt(i, rd.matrix);
+      clusterColor.setHSL(
+        0.22 + Math.random() * 0.04,
+        0.2 + Math.random() * 0.12,
+        0.66 + Math.random() * 0.16,
+      );
+      reeds.setColorAt(i, clusterColor);
+    }
+    reeds.instanceMatrix.needsUpdate = true;
+    if (reeds.instanceColor) reeds.instanceColor.needsUpdate = true;
+    reeds.castShadow = true;
+    reeds.receiveShadow = true;
+    group.add(reeds);
+  }
+
   // All bushes and kudzu mounds, instanced once.
   group.add(buildClusterMesh(bushClusters));
   group.add(buildBranchMesh(bushTwigs, trunkMat));
@@ -5356,31 +6445,17 @@ export function buildWorld(scene: THREE.Scene): World {
     );
     ridgeGeo.setIndex(indices);
     ridgeGeo.computeVertexNormals();
-    // Ten rows, three plots each (gaps at the cross paths), plus
-    // the east field (v0.8.0, shrunk v0.8.2): seven rows, two
-    // plots, its north edge stepping diagonally.
+    // Ten rows, three plots each (gaps at the cross paths).
+    // The east field's ridges went with the field in v0.8.3.
     const plots: readonly (readonly [number, number])[] = [
       [-8.75, 8], [-0.55, 7.4], [7.25, 7.2],
     ];
-    const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 44);
+    const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 30);
     const d = new THREE.Object3D();
     let ridgeIdx = 0;
     for (let row = 0; row < 10; row++) {
       for (const [cz, len] of plots) {
         d.position.set(12.9 + row * 1.15, 0, cz);
-        d.rotation.set(0, Math.random() < 0.5 ? 0 : Math.PI, 0);
-        d.scale.set(0.96 + Math.random() * 0.08, 0.92 + Math.random() * 0.16, len / 8);
-        d.updateMatrix();
-        ridges.setMatrixAt(ridgeIdx, d.matrix);
-        clusterColor.setHSL(0.08, 0.18, 0.9 + Math.random() * 0.12);
-        ridges.setColorAt(ridgeIdx, clusterColor);
-        ridgeIdx++;
-      }
-    }
-    for (let row = 0; row < 7; row++) {
-      const north = -4.6 + row * 0.3; // diagonal north edge
-      for (const [cz, len] of [[(north + 1.6) / 2, 1.6 - north], [5.9, 7.4]] as const) {
-        d.position.set(38.2 + row * 1.15, 0, cz);
         d.rotation.set(0, Math.random() < 0.5 ? 0 : Math.PI, 0);
         d.scale.set(0.96 + Math.random() * 0.08, 0.92 + Math.random() * 0.16, len / 8);
         d.updateMatrix();
@@ -5406,7 +6481,6 @@ export function buildWorld(scene: THREE.Scene): World {
   const cropStems: BranchSeg[] = [];
   for (const field of [
     { x0: 12.9, z0: -12.4, z1: 10.6, cross: [-4.5, 3.4], rows: 10 },
-    { x0: 38.2, z0: -4.2, z1: 9.2, cross: [2.2], rows: 7 },
   ] as const) {
   for (let x = field.x0; x < field.x0 + field.rows * 1.15; x += 1.15) {
     const rowHue = (Math.random() - 0.5) * 0.02;
@@ -5417,8 +6491,6 @@ export function buildWorld(scene: THREE.Scene): World {
       // covered it with leaves from both sides (v0.7.7). Their
       // perch surfaces go with them; the rest are plenty.
       if (field.cross.some((c) => Math.abs(z - c) < 0.6)) continue;
-      // East field's diagonal north edge.
-      if (field.x0 > 30 && z < -4.6 + ((x - 38.2) / 1.15) * 0.3 + 0.4) continue;
       const cx = x + (Math.random() - 0.5) * 0.2;
       const cz = z + (Math.random() - 0.5) * 0.3;
       const s = 0.8 + Math.random() * 0.55;
@@ -7586,6 +8658,9 @@ const windowMat = new THREE.MeshStandardMaterial({
     x: number, yOff: number, z: number, r: number, flat: number,
   ): void => {
     if (inCropField(x, z, r)) return; // no rocks in the crop rows
+    if (inPaddy(x, z, r) || inPond(x, z, r * 0.5)) return; // nor in the water
+    if (distToPaddyChannel(x, z) < 0.9 + r) return; // nor in the channel
+    if (distToPolyline(PADDY_DRAIN, x, z) < 0.6 + r) return; // nor in the drain
     rockPlacements.push({
       x,
       y: terrainHeight(x, z) + yOff,
@@ -7605,12 +8680,36 @@ const windowMat = new THREE.MeshStandardMaterial({
     const sx = mainPathX(sz) + side * (2.1 + rockRand() * 1.6);
     placeRock(sx, 0.12, sz, 0.22 + rockRand() * 0.3, 0.6);
   }
-  // Rocks along the east path and in the east meadow.
+  // Rocks along the east path and in the east meadow, clear of
+  // the 藪 / bamboo grove interiors (v0.8.3).
   for (let i = 0; i < 14; i++) {
     const sx = 24.5 + rockRand() * 22;
     const sz = -14 + rockRand() * 38;
     if (!clearOfPaths(sx, sz, 0.75)) continue;
+    if (inBushThicket(sx, sz, 0.4) || inBambooGrove(sx, sz, 0.3)) continue;
     placeRock(sx, 0.12, sz, 0.22 + rockRand() * 0.32, 0.6);
+  }
+  // Rocks on the east forest floor, with colliders like the
+  // mountain forest's, and a few around the pond rim.
+  for (let i = 0; i < 16; i++) {
+    const rx = 36.5 + rockRand() * 11;
+    const rz = -24 + rockRand() * 43;
+    if (!inEastForest(rx, rz)) continue;
+    const rockR = 0.32 + rockRand() * 0.5;
+    if (!clearOfPaths(rx, rz, rockR * 1.3)) continue;
+    placeRock(rx, 0.15, rz, rockR, 0.65);
+    colliders.push({ x: rx, z: rz, r: rockR * 0.8 });
+  }
+  for (let i = 0; i < 7; i++) {
+    const a = rockRand() * Math.PI * 2;
+    const rr = 1.12 + rockRand() * 0.25;
+    placeRock(
+      POND.cx + Math.cos(a) * POND.rx * rr,
+      0.06,
+      POND.cz + Math.sin(a) * POND.rz * rr,
+      0.16 + rockRand() * 0.2,
+      0.6,
+    );
   }
   for (let i = 0; i < 26; i++) {
     const side = rockRand();
@@ -7749,6 +8848,54 @@ const windowMat = new THREE.MeshStandardMaterial({
     // cylinder along (-sin, cos) in xz). The old circle (r 0.85)
     // blocked empty ground beside the log while its ends, 1.6m
     // out, could be walked through.
+    const ax = -Math.sin(logAngle) * 1.6;
+    const az = Math.cos(logAngle) * 1.6;
+    colliders.push({
+      x: lx - ax,
+      z: lz - az,
+      x2: lx + ax,
+      z2: lz + az,
+      r: 0.3,
+    });
+    flipLogs.push({
+      mesh: log,
+      x: lx,
+      z: lz,
+      ax: ax / 1.6,
+      az: az / 1.6,
+      half: 1.6,
+      baseY: terrainHeight(lx, lz) + 0.24,
+      baseRotZ: logAngle,
+      offset: 0,
+      target: 0,
+      timer: 0,
+    });
+  }
+  // Fallen logs in the east forest too (v0.8.3), flippable
+  // with gloves like the mountain forest's.
+  for (let i = 0; i < 4; i++) {
+    let lx = 0;
+    let lz = 0;
+    for (let attempt = 0; attempt < 80; attempt++) {
+      lx = 37 + Math.random() * 10.2;
+      lz = -23 + Math.random() * 41;
+      if (
+        inEastForest(lx, lz) &&
+        clearOfPaths(lx, lz, 1.95) &&
+        !inBushThicket(lx, lz, 1.2) &&
+        !inBambooGrove(lx, lz, 1.2)
+      ) break;
+    }
+    const log = new THREE.Mesh(
+      logGeometries[i % logGeometries.length] as THREE.BufferGeometry,
+      logMat,
+    );
+    log.position.set(lx, terrainHeight(lx, lz) + 0.24, lz);
+    const logAngle = Math.random() * Math.PI;
+    log.rotation.set(Math.PI / 2, 0, logAngle);
+    log.castShadow = true;
+    log.receiveShadow = true;
+    group.add(log);
     const ax = -Math.sin(logAngle) * 1.6;
     const az = Math.cos(logAngle) * 1.6;
     colliders.push({

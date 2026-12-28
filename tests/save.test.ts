@@ -676,6 +676,7 @@ describe("static save store", () => {
       guideBasic: 400,
       gloves: 500,
       boots: 500,
+      bushwear: 500,
       cage2: 500,
       headlamp: 750,
       cageExpand: 900,
@@ -693,15 +694,15 @@ describe("static save store", () => {
     }
     expect(() => store.orderItem({ item: "gloves" })).toThrow("来週金曜日にお届け");
     const delivered = store.deliverOrders();
-    expect(delivered.delivered).toHaveLength(7);
+    expect(delivered.delivered).toHaveLength(8);
     // In the box, nothing is owned yet.
     expect(delivered.wallet.items.gloves).toBe(false);
-    expect(delivered.wallet.delivered).toHaveLength(7);
+    expect(delivered.wallet.delivered).toHaveLength(8);
     expect(() => store.orderItem({ item: "gloves" })).toThrow(
       "玄関に届いている",
     );
     const opened = store.openDelivery();
-    expect(opened.received).toHaveLength(7);
+    expect(opened.received).toHaveLength(8);
     expect(opened.wallet.delivered).toEqual([]);
     expect(() => store.orderItem({ item: "gloves" })).toThrow("手袋は所持している");
     // Ownership persists across reload.
@@ -711,6 +712,7 @@ describe("static save store", () => {
       guideBasic: true,
       gloves: true,
       boots: true,
+      bushwear: true,
       cage2: true,
       headlamp: true,
       cageExpand: true,
@@ -816,6 +818,7 @@ describe("static save store", () => {
       "guideBasic",
       "gloves",
       "boots",
+      "bushwear",
       "cage2",
       "headlamp",
       "cageExpand",
@@ -890,6 +893,7 @@ describe("static save store", () => {
       guideBasic: false,
       gloves: false,
       boots: false,
+      bushwear: false,
       cage2: false,
       headlamp: false,
       cageExpand: false,

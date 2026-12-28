@@ -42,11 +42,11 @@ describe("wet habitat flee ground", () => {
   it("fences off dry land", () => {
     // Path / grassland east of the paddy and inland of the banks.
     expect(isWetHabitat("paddy", -4, 29.5)).toBe(false);
-    expect(isWetHabitat("paddy", -13, 24)).toBe(false);
+    expect(isWetHabitat("paddy", -6, 24)).toBe(false);
     expect(isWetHabitat("waterside", -16, 5)).toBe(false);
     expect(isWetHabitat("waterside", 0, 30)).toBe(false);
     // Levee and bank edge stay allowed (net reach from dry ground).
-    expect(isWetHabitat("paddy", -13, 26.8)).toBe(true);
+    expect(isWetHabitat("paddy", -14.2, 26)).toBe(true);
     expect(isWetHabitat("waterside", -18.6, 5)).toBe(true);
   });
 });

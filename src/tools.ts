@@ -123,6 +123,7 @@ export type ItemId =
   | "guideBasic"
   | "gloves"
   | "boots"
+  | "bushwear"
   | "cage2"
   | "headlamp"
   | "cageExpand"
@@ -154,7 +155,13 @@ export const ITEM_DEFS: Record<ItemId, ItemDef> = {
     id: "boots",
     name: "長靴",
     price: 500,
-    description: "水田と川辺に入れる。",
+    description: "水田と川辺、藪の中の池に入れる。",
+  },
+  bushwear: {
+    id: "bushwear",
+    name: "藪漕ぎウェア",
+    price: 500,
+    description: "東の藪の中に入れる。視界は遮られるので、声が頼り。",
   },
   cage2: {
     id: "cage2",
@@ -187,6 +194,7 @@ export const ITEM_ORDER: ItemId[] = [
   "guideBasic",
   "gloves",
   "boots",
+  "bushwear",
   "cage2",
   "headlamp",
   "cageExpand",

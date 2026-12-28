@@ -63,6 +63,7 @@ export function emptyOwnedItems(): OwnedItems {
     guideBasic: false,
     gloves: false,
     boots: false,
+    bushwear: false,
     cage2: false,
     headlamp: false,
     cageExpand: false,
