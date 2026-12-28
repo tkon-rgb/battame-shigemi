@@ -82,6 +82,58 @@ export const FOREST_PATH: readonly (readonly [number, number])[] = [
 export function distToForestPath(x: number, z: number): number {
   return distToPolyline(FOREST_PATH, x, z);
 }
+/**
+ * The main path as a polyline (v0.8.1): the S-curve centreline
+ * from the mountain down to the branch junction. There is no
+ * path south of the junction toward the river — the centreline
+ * bends east into the branch path and merges with it, so the
+ * main path simply turns toward the house instead of ending in
+ * a stub pointing at the south bank.
+ */
+export const MAIN_PATH: readonly (readonly [number, number])[] = [
+  ...Array.from({ length: 27 }, (_, i) => {
+    const z = -33 + i * 2.05;
+    return [mainPathX(z), z] as const;
+  }),
+  [mainPathX(22.4), 22.4],
+  [-0.7, 24.2], [0, 25.5], [1.6, 26.3], [3.6, 26.6], [6, 26.6],
+];
+export function distToMainPath(x: number, z: number): number {
+  return distToPolyline(MAIN_PATH, x, z);
+}
+/** Branch path along the front-garden fence to the gate. */
+export const BRANCH_PATH: readonly (readonly [number, number])[] = [
+  [mainPathX(26.6), 26.6], [9.5, 26.55], [19.5, 26.6],
+];
+/** Door spur from the gate to the south-facing door. */
+export const DOOR_PATH: readonly (readonly [number, number])[] = [
+  [19.5, 27.1], [19.5, 24.2],
+];
+/** Cross paths between the crop plots. */
+export const CROSS_PATHS: readonly (readonly (readonly [number, number])[])[] = [
+  [[12.1, -4.5], [23.4, -4.5]],
+  [[12.1, 3.4], [23.4, 3.4]],
+  [[34, 2.2], [46.1, 2.2]],
+];
+/**
+ * Is (x, z) clear of every dirt path, allowing `clearance`
+ * metres for the plant's own spread beyond the painted edge?
+ * Random vegetation placement uses this so no bush, susuki or
+ * log roots in the middle of a path (v0.8.1: the east forest
+ * bushes and the forest-edge kudzu had no such check and could
+ * land on the east / forest paths added in v0.8.0). Half-widths
+ * match the painted widths in groundTexture.
+ */
+export function clearOfPaths(x: number, z: number, clearance: number): boolean {
+  return (
+    distToMainPath(x, z) > 1.25 + clearance &&
+    distToEastPath(x, z) > 0.85 + clearance &&
+    distToForestPath(x, z) > 0.75 + clearance &&
+    distToPolyline(BRANCH_PATH, x, z) > 0.7 + clearance &&
+    distToPolyline(DOOR_PATH, x, z) > 0.8 + clearance &&
+    CROSS_PATHS.every((pts) => distToPolyline(pts, x, z) > 0.55 + clearance)
+  );
+}
 
 /**
  * The house (v0.6.0): south-facing front door, walkable interior
@@ -318,7 +370,7 @@ export const FLIP_STONE_SPOTS: { x: number; z: number }[] = [
   { x: 28.6, z: 9 },
   { x: 34.2, z: -3 },
   { x: 40, z: 17.5 },
-  { x: 29.5, z: -16 },
+  { x: 28.8, z: -17.4 }, // south of the forest path, not on it (v0.8.1)
 ];
 
 /**
@@ -1459,30 +1511,39 @@ function groundTexture(): THREE.CanvasTexture {
   strokes(23.8, -13.5, 48, 25.5, 9000, 0.08, 0.22, [
     [80, 120, 54, 1], [108, 144, 68, 1], [134, 158, 84, 1],
   ], 0.24);
-  // Dirt paths, painted last over the habitats: south bank up the
-  // mountain slope into the forest, branch east along the
+  // Dirt paths, painted last over the habitats: from the branch
+  // junction up the mountain slope into the forest, branch east along the
   // front-garden fence, then a spur north through the gate to the
   // south-facing door (v0.6.0). The centreline wanders a touch and
   // the edges feather into the grass; a paler worn strip runs
   // down the middle.
-  const mainPath: [number, number][] = [];
-  for (let z = -33; z <= 34.4; z += 2.1) {
-    mainPath.push([mainPathX(z), z]);
-  }
+  const mainPathPts = MAIN_PATH.map(([x, z]) => [x, z] as [number, number]);
+  // Full width down to where the centreline starts bending east
+  // into the branch path; the bend tapers segment by segment
+  // down to the branch width, so the turn reads as one path
+  // curving toward the house with nothing heading south of the
+  // junction (v0.8.1).
+  const mainBend = mainPathPts.length - 5;
   const eastPathPts = EAST_PATH.map(([x, z]) => [x, z] as [number, number]);
   const dirt: RGBA = [169, 138, 95, 0.96];
-  path(mainPath, 2.5, dirt, 0.6);
-  path([[mainPathX(26.6), 26.6], [9.5, 26.55], [19.5, 26.6]], 1.4, dirt, 0.5);
-  path([[19.5, 27.1], [19.5, 24.2]], 1.6, dirt, 0.45);
+  const worn: RGBA = [188, 160, 116, 0.5];
+  path(mainPathPts.slice(0, mainBend + 1), 2.5, dirt, 0.6);
+  path(mainPathPts.slice(0, mainBend + 1), 1.15, worn, 0.7);
+  const bendWidths = [2.3, 2.0, 1.65, 1.4];
+  for (let i = mainBend; i < mainPathPts.length - 1; i++) {
+    const w = bendWidths[Math.min(i - mainBend, bendWidths.length - 1)]!;
+    path([mainPathPts[i]!, mainPathPts[i + 1]!], w, dirt, 0.55);
+    path([mainPathPts[i]!, mainPathPts[i + 1]!], w * 0.46, worn, 0.6);
+  }
+  path(BRANCH_PATH.map(([x, z]) => [x, z] as [number, number]), 1.4, dirt, 0.5);
+  path(DOOR_PATH.map(([x, z]) => [x, z] as [number, number]), 1.6, dirt, 0.45);
   path(eastPathPts, 1.7, dirt, 0.55);
   path(FOREST_PATH.map(([x, z]) => [x, z] as [number, number]), 1.5, dirt, 0.55);
-  const worn: RGBA = [188, 160, 116, 0.5];
-  path(mainPath, 1.15, worn, 0.7);
   path([[mainPathX(26.6), 26.6], [19.5, 26.6]], 0.65, worn, 0.55);
-  path([[19.5, 27.1], [19.5, 24.2]], 0.75, worn, 0.5);
+  path(DOOR_PATH.map(([x, z]) => [x, z] as [number, number]), 0.75, worn, 0.5);
   path(eastPathPts, 0.8, worn, 0.6);
   path(FOREST_PATH.map(([x, z]) => [x, z] as [number, number]), 0.7, worn, 0.6);
-  speckle(-2.2, -33, 2.2, 34.4, 2400, 0.025, 0.07, [
+  speckle(-2.2, -33, 2.2, 26.6, 2400, 0.025, 0.07, [
     [140, 112, 76, 1], [196, 168, 124, 1], [156, 128, 88, 1],
   ], 0.16, 0.36);
   speckle(0, 25.95, 19.5, 27.25, 700, 0.025, 0.07, [
@@ -1755,7 +1816,7 @@ const GRASS_ZONES: GrassZone[] = [
     accept: (x, z) =>
       !inRect(x, z, 16.8, 18.45, 24.3, 25.7) &&
       !inRect(x, z, 20.55, 22.4, 24.3, 25.7) &&
-      !nearAny(x, z, [[23, 25.2, 0.62], [11.2, 24.9, 0.62], [14.5, 24.5, 0.45]]),
+      !nearAny(x, z, [[24.6, 24.7, 0.62], [11.2, 24.9, 0.62], [14.5, 24.5, 0.45]]),
   },
   {
     // West side garden beside the house.
@@ -1853,7 +1914,7 @@ const GRASS_ZONES: GrassZone[] = [
     accept: (x, z) =>
       !nearAny(x, z, [
         [-16, -18.6, 1.05], [-6, -18.2, 0.95], [4, -18.6, 1.0],
-        [14, -18.2, 0.95], [20.5, -15.5, 0.9], [-10.5, -17.2, 0.55],
+        [14, -18.2, 0.95], [20.5, -17.9, 0.9], [-10.5, -17.2, 0.55],
         [10.5, -17.2, 0.55],
       ]),
   },
@@ -1963,7 +2024,8 @@ const GRASS_ZONES: GrassZone[] = [
  */
 function grassExcluded(x: number, z: number): boolean {
   return (
-    Math.abs(x - mainPathX(z)) < 1.72 || // curved north-south dirt path
+    distToMainPath(x, z) < 1.72 || // main path, ending at the branch junction
+    CROSS_PATHS.some((pts) => distToPolyline(pts, x, z) < 0.85) || // crop cross paths
     distToEastPath(x, z) < 1.35 || // east dirt path (v0.8.0)
     distToForestPath(x, z) < 1.2 || // forest-edge loop path
     inRect(x, z, -0.5, 19.9, 25.55, 27.65) || // branch path to the gate
@@ -3452,14 +3514,14 @@ export function buildWorld(scene: THREE.Scene): World {
   for (let x = -23; x <= 47; x += 3.4) {
     const tx = x + (Math.random() - 0.5) * 0.9;
     const tz = -25.6 - Math.random() * 1.6;
-    if (Math.abs(tx - mainPathX(tz)) < 2.3) continue; // the path climbs through
+    if (!clearOfPaths(tx, tz, 1.05)) continue; // paths climb through
     addTree(tx, tz, 1.2 + Math.random() * 0.5);
   }
   for (const [rowZ, step] of [[-29.3, 3.8], [-32.4, 4.2]] as const) {
     for (let x = -22; x <= 47; x += step) {
       const tx = x + (Math.random() - 0.5) * 1.1;
       const tz = rowZ + (Math.random() - 0.5) * 1.4;
-      if (Math.abs(tx - mainPathX(tz)) < 2.3) continue; // the path climbs through
+      if (!clearOfPaths(tx, tz, 1.05)) continue; // paths climb through
       addTree(tx, tz, 1.25 + Math.random() * 0.5);
     }
   }
@@ -3912,11 +3974,16 @@ export function buildWorld(scene: THREE.Scene): World {
   const susukiBases: { x: number; z: number; rx: number; ry: number; rz: number; s: number }[] =
     [];
   for (let i = 0; i < susukiCount; i++) {
-    // West field, plus the east meadow (v0.8.0); keep off the
-    // east path by nudging east plants west of it when close.
-    let sx = i < 150 ? -20.5 + Math.random() * 15 : 24.5 + Math.random() * 8.5;
-    let sz = -12 + Math.random() * 32;
-    if (sx > 23 && distToEastPath(sx, sz) < 1.6) sx -= 2.4;
+    // West field, plus the east meadow (v0.8.0). Resample until
+    // clear of every path — the old westward nudge could drop
+    // an east plant straight back onto the east path (v0.8.1).
+    let sx = 0;
+    let sz = 0;
+    for (let attempt = 0; attempt < 40; attempt++) {
+      sx = i < 150 ? -20.5 + Math.random() * 15 : 24.5 + Math.random() * 8.5;
+      sz = -12 + Math.random() * 32;
+      if (clearOfPaths(sx, sz, 0.45)) break;
+    }
     susukiBases.push({
       x: sx,
       z: sz,
@@ -4371,34 +4438,52 @@ export function buildWorld(scene: THREE.Scene): World {
       h: kind === "garden" ? [0.16, 0.32] : [0.2, 0.42],
     });
   };
-  for (let i = 0; i < 14; i++) addBush(-20 + Math.random() * 9, -24 + Math.random() * 9, 0.9 + Math.random() * 0.7);
-  for (let i = 0; i < 11; i++) addBush(15 + Math.random() * 8, -24 + Math.random() * 9, 0.9 + Math.random() * 0.7);
+  // Random bushes resample until their canopy clears every
+  // path (v0.8.1): the v0.8.0 east / forest paths crossed
+  // several scatter rects whose bushes had no path check, so
+  // a bush could root in the middle of the path.
+  const scatterBush = (
+    x0: number, x1: number, z0: number, z1: number,
+    kind: PerchKind = "thicket", record = true,
+    reject?: (x: number, z: number) => boolean,
+  ) => {
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const bx = x0 + Math.random() * (x1 - x0);
+      const bz = z0 + Math.random() * (z1 - z0);
+      const scale = 0.9 + Math.random() * 0.6;
+      if (!clearOfPaths(bx, bz, 1.15 * scale)) continue;
+      if (reject && reject(bx, bz)) continue;
+      addBush(bx, bz, scale, kind, record);
+      return;
+    }
+  };
+  for (let i = 0; i < 14; i++) scatterBush(-20, -11, -24, -15);
+  for (let i = 0; i < 11; i++) scatterBush(15, 23, -24, -15);
   addBush(-5, 23.5, 1.1);
-  addBush(5.5, -16, 1.0);
+  addBush(5.5, -17.3, 1.0); // north of the forest path (was on its edge)
   // East expansion (v0.8.0): thicket across the east forest edge,
   // a loose diagonal thicket line along the old field's east
   // side, and scattered meadow bushes — all clear of the east
   // path and the east crop field.
-  for (let i = 0; i < 13; i++) addBush(26 + Math.random() * 20, -24 + Math.random() * 9, 0.9 + Math.random() * 0.7);
+  for (let i = 0; i < 13; i++) scatterBush(26, 46, -24, -15);
   for (let i = 0; i < 9; i++) {
     const t = i / 8;
-    addBush(24.8 + t * 3.2 + (Math.random() - 0.5), -12 + t * 22, 0.85 + Math.random() * 0.5);
+    scatterBush(
+      24.3 + t * 3.2, 25.3 + t * 3.2,
+      -12.4 + t * 22, -11.6 + t * 22,
+    );
   }
   for (let i = 0; i < 14; i++) {
-    let bx = 24.5 + Math.random() * 22.5;
-    const bz = -12 + Math.random() * 36;
-    if (bx > 33.5 && bz > -8.5 && bz < 12.5) bx = 25 + Math.random() * 7; // not in the east crop field
-    if (distToEastPath(bx, bz) < 2.0) bx += bx < 31 ? -2.6 : 2.6;
-    addBush(bx, bz, 0.85 + Math.random() * 0.6);
+    // Not in the east crop field, and clear of the east path
+    // (the old sideways shove could land back on it).
+    scatterBush(24.5, 47, -12, 24, "thicket", true,
+      (bx, bz) => bx > 33.5 && bz > -8.5 && bz < 12.5);
   }
   // Undergrowth in the walkable mountain forest. Not recorded as
   // perch surfaces: the thicket singers keep to their established
   // patches below, so the deep forest stays quieter than the edge.
   for (let i = 0; i < 27; i++) {
-    let bx = -21 + Math.random() * 68;
-    const bz0 = -32.8 + Math.random() * 6.6;
-    if (Math.abs(bx - mainPathX(bz0)) < 2.4) bx += bx < 0 ? -3 : 3;
-    addBush(bx, bz0, 0.9 + Math.random() * 0.6, "thicket", false);
+    scatterBush(-21, 47, -32.8, -26.2, "thicket", false);
   }
   // Garden bushes along the fence: カネタタキ's colony and the
   // leaf perchers' garden half sit on these.
@@ -4979,7 +5064,7 @@ export function buildWorld(scene: THREE.Scene): World {
   addKudzu(-6, -18.2, 1.0);
   addKudzu(4, -18.6, 1.1);
   addKudzu(14, -18.2, 1.0);
-  addKudzu(20.5, -15.5, 0.9);
+  addKudzu(20.5, -17.9, 0.9); // north of the forest path (was on it, v0.8.1)
   addKudzu(29, -18.4, 1.05);
   addKudzu(38.5, -18.8, 1.1);
   addKudzu(45.5, -16.5, 0.95);
@@ -5138,7 +5223,7 @@ export function buildWorld(scene: THREE.Scene): World {
   // leaves clear its feathered edge (was 25.4, leaves overhanging
   // the dirt).
   addBroadleaf(11.2, 24.9, 1.05);
-  addBroadleaf(23, 25.2, 1.0);
+  addBroadleaf(24.6, 24.7, 1.0); // clear of the east path's start (v0.8.1)
   addBroadleaf(-5.8, 32.8, 1.0);
   addBroadleaf(12.8, 33.2, 1.0);
   // East meadow / east grass plants, clear of the east path.
@@ -7503,7 +7588,7 @@ const windowMat = new THREE.MeshStandardMaterial({
   for (let i = 0; i < 14; i++) {
     const sx = 24.5 + rockRand() * 22;
     const sz = -14 + rockRand() * 38;
-    if (distToEastPath(sx, sz) < 1.5) continue;
+    if (!clearOfPaths(sx, sz, 0.75)) continue;
     if (sx > 33.5 && sz > -8.5 && sz < 12.5) continue;
     placeRock(sx, 0.12, sz, 0.22 + rockRand() * 0.32, 0.6);
   }
@@ -7579,8 +7664,8 @@ const windowMat = new THREE.MeshStandardMaterial({
   for (let i = 0; i < 30; i++) {
     let rx = -21 + rockRand() * 68;
     const rz = -33 + rockRand() * 13;
-    if (Math.abs(rx - mainPathX(rz)) < 2) rx += rx < 0 ? -2.6 : 2.6;
     const rockR = 0.35 + rockRand() * 0.55;
+    if (!clearOfPaths(rx, rz, rockR * 1.3)) continue;
     placeRock(rx, 0.16, rz, rockR, 0.65);
     colliders.push({ x: rx, z: rz, r: rockR * 0.8 });
   }
@@ -7621,9 +7706,15 @@ const windowMat = new THREE.MeshStandardMaterial({
   });
   const logGeometries = [logGeometry(11), logGeometry(23), logGeometry(37)];
   for (let i = 0; i < 9; i++) {
-    let lx = -19 + Math.random() * 64;
-    const lz = -32.5 + Math.random() * 11;
-    if (Math.abs(lx - mainPathX(lz)) < 3) lx += lx < 0 ? -4 : 4;
+    // Resample until the whole log (1.6m half-length) clears
+    // the main and east paths (v0.8.1).
+    let lx = 0;
+    let lz = 0;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      lx = -19 + Math.random() * 64;
+      lz = -32.5 + Math.random() * 11;
+      if (clearOfPaths(lx, lz, 1.95)) break;
+    }
     const log = new THREE.Mesh(
       logGeometries[i % logGeometries.length] as THREE.BufferGeometry,
       logMat,
