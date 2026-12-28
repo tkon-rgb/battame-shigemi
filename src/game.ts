@@ -711,9 +711,14 @@ export class Game {
   private headlampGlow: THREE.PointLight;
   /** 0 in the evening light, 1 once fully night (set per frame). */
   private nightAmt = 0;
-  private playerPos = new THREE.Vector3(0, 0, 32.8);
+  /** Title-screen pose: on the doorstep, where an outing actually
+   *  begins (v0.8.2: this used to be the pre-weekend start spot at
+   *  (0, 32.8) by the south river, so the title kept framing the
+   *  old map's start long after the house and the eastward
+   *  expansion moved the game's centre of gravity). */
+  private playerPos = new THREE.Vector3(DOORSTEP.x, 0, DOORSTEP.z);
   private playerVel = new THREE.Vector3();
-  private facing = Math.PI; // heading angle, atan2(dx, dz); PI = north (-z)
+  private facing = DOOR_FACING; // heading angle, atan2(dx, dz); 0 = south
   private moveInput = { x: 0, y: 0 };
   private sneaking = false;
   /**
@@ -739,7 +744,7 @@ export class Game {
   private weekday: Weekday = 0;
   /** Inside the house: no insects, no swinging, furniture only. */
   private indoor = false;
-  private lookYaw = Math.PI;
+  private lookYaw = DOOR_FACING;
   private lookPitch = -0.06;
   private lookBlend = 0;
   private viewEase = 0;
@@ -1776,6 +1781,13 @@ export class Game {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    // No render loop on the title screen: reframe and repaint so
+    // rotating the phone swaps the portrait/landscape title rig
+    // instead of stretching the old one.
+    if (!this.running) {
+      this.updateCamera(1);
+      this.render();
+    }
   }
 
   private render(): void {
@@ -4133,18 +4145,34 @@ export class Game {
       (portrait ? 20 : 17.5) * zoomScale * distanceScale * indoorScale;
     const back =
       (portrait ? 16 : 13.5) * zoomScale * distanceScale * indoorScale;
-    // Before starting, frame the player between the title and the menu.
-    const introShift = this.running ? 0 : 2.5 * distanceScale;
-    const overheadPos = new THREE.Vector3(
-      this.playerPos.x,
-      this.playerPos.y + height,
-      this.playerPos.z + back + introShift,
-    );
-    const overheadLook = new THREE.Vector3(
-      this.playerPos.x,
-      this.playerPos.y + 0.6 + this.catchZoom * 0.55,
-      this.playerPos.z - 1.6 * distanceScale + introShift,
-    );
+    // Title screen (v0.8.2): a fixed scenic rig instead of the
+    // gameplay rig centred on the player. From south-west of the
+    // house looking north-east, so the house and the player on
+    // the doorstep sit in the near left, the east meadow fills
+    // the middle and the second crop field (the v0.8.0 eastward
+    // expansion) closes the right — the old title framed the
+    // pre-expansion start spot by the south river, with neither
+    // the house nor any of the new ground in shot. Portrait
+    // pulls further back: at the gameplay distance its narrow
+    // horizontal angle would crop the house or the field out.
+    const overheadPos = this.running
+      ? new THREE.Vector3(
+          this.playerPos.x,
+          this.playerPos.y + height,
+          this.playerPos.z + back,
+        )
+      : portrait
+        ? new THREE.Vector3(19, 37, 45)
+        : new THREE.Vector3(18, 27, 36);
+    const overheadLook = this.running
+      ? new THREE.Vector3(
+          this.playerPos.x,
+          this.playerPos.y + 0.6 + this.catchZoom * 0.55,
+          this.playerPos.z - 1.6 * distanceScale,
+        )
+      : portrait
+        ? new THREE.Vector3(27, 0.6, 15)
+        : new THREE.Vector3(29, 0.6, 10);
 
     // First-person view: fly the camera down to the player's eyes
     // (and back up on exit) over ~0.7s. Once the camera is inside

@@ -113,7 +113,7 @@ export const DOOR_PATH: readonly (readonly [number, number])[] = [
 export const CROSS_PATHS: readonly (readonly (readonly [number, number])[])[] = [
   [[12.1, -4.5], [23.4, -4.5]],
   [[12.1, 3.4], [23.4, 3.4]],
-  [[34, 2.2], [46.1, 2.2]],
+  [[37.6, 2.2], [46.1, 2.2]],
 ];
 /**
  * Is (x, z) clear of every dirt path, allowing `clearance`
@@ -132,6 +132,25 @@ export function clearOfPaths(x: number, z: number, clearance: number): boolean {
     distToPolyline(BRANCH_PATH, x, z) > 0.7 + clearance &&
     distToPolyline(DOOR_PATH, x, z) > 0.8 + clearance &&
     CROSS_PATHS.every((pts) => distToPolyline(pts, x, z) > 0.55 + clearance)
+  );
+}
+
+/**
+ * The two crop fields. The east field (v0.8.0) shrank in v0.8.2
+ * — at 12.5x19.6m it rivalled the old field and the pair read as
+ * too much of the map; it is now 8.6x14.8m (about half), and the
+ * ground it gave back is east meadow to the west/north and east
+ * grass to the south. Random placement (trees, bushes, rocks,
+ * logs, susuki) must stay out of both fields: a tree and flip
+ * stones stood in the rows (2026-12-28 player report).
+ */
+export const WEST_FIELD = { x0: 11.75, x1: 23.75, z0: -13.25, z1: 11.25 };
+export const EAST_FIELD = { x0: 37.6, x1: 46.2, z0: -5.2, z1: 9.6 };
+export function inCropField(x: number, z: number, margin = 0): boolean {
+  return [WEST_FIELD, EAST_FIELD].some(
+    (f) =>
+      x > f.x0 - margin && x < f.x1 + margin &&
+      z > f.z0 - margin && z < f.z1 + margin,
   );
 }
 
@@ -336,7 +355,7 @@ export const TREE_SPOTS: { x: number; z: number; scale: number }[] = [
   { x: 12, z: -21.8, scale: 1.0 },
   { x: 20, z: -21.5, scale: 1.1 },
   { x: -20, z: 8, scale: 1.05 },
-  { x: 19, z: -11, scale: 0.95 },
+  { x: 25.5, z: -10, scale: 0.95 }, // east meadow (was in the west field's rows)
   { x: 22.5, z: 12.5, scale: 1.0 },
   { x: 14.5, z: 24.5, scale: 0.9 },
   { x: -13, z: -16.5, scale: 0.95 },
@@ -364,11 +383,11 @@ export const FLIP_STONE_SPOTS: { x: number; z: number }[] = [
   { x: 11.8, z: 15.8 },
   { x: -8, z: 6 },
   { x: -14, z: -4 },
-  { x: 12.3, z: -8 },
+  { x: 10.9, z: -8 }, // west field margin (was in the rows)
   { x: -4, z: -18.5 },
   // East expansion stones, beside the east path and meadow.
   { x: 28.6, z: 9 },
-  { x: 34.2, z: -3 },
+  { x: 34.2, z: -3 }, // east meadow since the east field shrank (v0.8.2)
   { x: 40, z: 17.5 },
   { x: 28.8, z: -17.4 }, // south of the forest path, not on it (v0.8.1)
 ];
@@ -718,9 +737,9 @@ export function randomAnchor(zone: HabitatZone, perch = 0.8): Anchor {
       if (perch < 0.3) {
         // Ground singer between the crop rows (both fields).
         const row = Math.floor(rnd(0, 9));
-        return Math.random() < 0.55
+        return Math.random() < 0.65
           ? at(13.45 + row * 1.15, 0.02, rnd(-11, 9.5))
-          : at(35.05 + row * 1.15, 0.02, rnd(-5, 10.5));
+          : at(38.75 + (row % 7) * 1.15, 0.02, rnd(-3.5, 8.8));
       }
       const s = pickSurface("crop");
       if (s) return topPoint(s);
@@ -1243,12 +1262,12 @@ function groundTexture(): THREE.CanvasTexture {
   // crop field, and east grass. Boundaries are diagonal soft
   // rects / blob chains so the new ground does not read as
   // another set of ruled rectangles.
-  softRect(23.5, -14, 34.5, 24, [126, 152, 78, 0.45], 2.6);
-  mottle(24, -13, 34, 23, 150, 0.8, 2.6, [
+  softRect(23.5, -14, 38.5, 24, [126, 152, 78, 0.45], 2.6);
+  mottle(24, -13, 37.5, 23, 190, 0.8, 2.6, [
     [148, 166, 88, 0.16], [108, 138, 64, 0.16],
   ]);
-  softRect(33.8, 12.5, 48.5, 25.5, [118, 146, 74, 0.5], 2.4);
-  mottle(34.5, 13, 47.5, 25, 120, 0.8, 2.4, [
+  softRect(33.8, 9.8, 48.5, 25.5, [118, 146, 74, 0.5], 2.4);
+  mottle(34.5, 10.5, 47.5, 25, 140, 0.8, 2.4, [
     [150, 168, 92, 0.15], [104, 134, 62, 0.15],
   ]);
   // Dry patch in the east grass （ヒシバッタ's second ground).
@@ -1256,12 +1275,14 @@ function groundTexture(): THREE.CanvasTexture {
   strokes(34, 20, 46.5, 25.8, 800, 0.12, 0.32, [
     [190, 172, 110, 1], [156, 152, 92, 1], [128, 142, 80, 1],
   ], 0.32);
-  // East crop field soil + furrows (rows x = 34.5 + 1.15k).
-  softRect(33.9, -7.5, 46.2, 12, [116, 92, 60, 0.88], 0.9);
-  mottle(34.1, -7.2, 46, 11.7, 90, 0.7, 1.8, [
+  // Meadow north of the (shrunken) east field, to the forest edge.
+  softRect(37.5, -13.5, 48, -4.8, [126, 152, 78, 0.45], 2.2);
+  // East crop field soil + furrows (rows x = 38.2 + 1.15k, v0.8.2).
+  softRect(37.7, -5, 46.2, 9.4, [116, 92, 60, 0.88], 0.9);
+  mottle(37.9, -4.7, 46, 9.1, 60, 0.7, 1.8, [
     [128, 102, 68, 0.2], [100, 78, 52, 0.2],
   ]);
-  for (let x = 34.5; x < 46.1; x += 1.15) {
+  for (let x = 38.2; x < 46.1; x += 1.15) {
     const grad = g.createLinearGradient(px(x - 0.575), 0, px(x + 0.575), 0);
     grad.addColorStop(0, "rgba(70,52,34,0.55)");
     grad.addColorStop(0.3, "rgba(122,96,64,0.18)");
@@ -1269,12 +1290,12 @@ function groundTexture(): THREE.CanvasTexture {
     grad.addColorStop(0.7, "rgba(122,96,64,0.18)");
     grad.addColorStop(1, "rgba(70,52,34,0.55)");
     g.fillStyle = grad;
-    g.fillRect(px(x - 0.575), pz(-7.3), px(x + 0.575) - px(x - 0.575), pz(11.8) - pz(-7.3));
+    g.fillRect(px(x - 0.575), pz(-4.8), px(x + 0.575) - px(x - 0.575), pz(9.2) - pz(-4.8));
   }
-  speckle(34, -7.3, 46.1, 11.8, 2400, 0.03, 0.08, [
+  speckle(37.8, -4.8, 46.1, 9.2, 1400, 0.03, 0.08, [
     [88, 68, 44, 1], [140, 114, 78, 1], [104, 84, 56, 1],
   ], 0.18, 0.4);
-  path([[34, 2.2], [46.1, 2.2]], 0.55, [152, 124, 86, 0.75], 0.3);
+  path([[37.6, 2.2], [46.1, 2.2]], 0.55, [152, 124, 86, 0.75], 0.3);
   // Forest floor continues east across the slope.
   softRect(24, GROUND.z0, GROUND.x1, -13, [62, 88, 44, 0.6], 2.2);
   strokes(24, -19, GROUND.x1 - 0.5, -13.5, 900, 0.1, 0.3, [
@@ -1977,8 +1998,8 @@ const GRASS_ZONES: GrassZone[] = [
     // East meadow between the two crop fields (v0.8.0).
     name: "east meadow",
     kind: "weed",
-    count: 1500,
-    x0: 23.6, x1: 33.9, z0: -13.5, z1: 25.8,
+    count: 2000,
+    x0: 23.6, x1: 37.4, z0: -13.5, z1: 25.8,
     height: [0.4, 0.72], width: [0.5, 0.7],
     hue: [0.21, 0.275], saturation: [0.34, 0.54], lightness: [0.72, 0.95],
     tilt: 0.1,
@@ -1987,8 +2008,8 @@ const GRASS_ZONES: GrassZone[] = [
     // East grass south of the east crop field.
     name: "east grass",
     kind: "weed",
-    count: 1300,
-    x0: 33.9, x1: 47.6, z0: 12.4, z1: 25.9,
+    count: 1500,
+    x0: 33.9, x1: 47.6, z0: 9.9, z1: 25.9,
     height: [0.36, 0.64], width: [0.48, 0.68],
     hue: [0.215, 0.28], saturation: [0.34, 0.54], lightness: [0.72, 0.95],
     tilt: 0.09,
@@ -1997,8 +2018,8 @@ const GRASS_ZONES: GrassZone[] = [
     // Meadow north of the east crop field, up to the forest edge.
     name: "east field north margin",
     kind: "weed",
-    count: 650,
-    x0: 33.9, x1: 47.6, z0: -13.8, z1: -5.5,
+    count: 450,
+    x0: 37.4, x1: 47.6, z0: -13.8, z1: -5.5,
     height: [0.4, 0.7], width: [0.5, 0.7],
     hue: [0.225, 0.29], saturation: [0.32, 0.5], lightness: [0.68, 0.9],
     tilt: 0.1,
@@ -2030,8 +2051,7 @@ function grassExcluded(x: number, z: number): boolean {
     distToForestPath(x, z) < 1.2 || // forest-edge loop path
     inRect(x, z, -0.5, 19.9, 25.55, 27.65) || // branch path to the gate
     inRect(x, z, 18.35, 20.65, 23.8, 27.65) || // door spur
-    inRect(x, z, 11.75, 23.75, -13.25, 11.25) || // crop field
-    inRect(x, z, 33.8, 46.3, -7.6, 12.1) || // east crop field
+    inCropField(x, z) || // both crop fields
     inRect(x, z, -19.75, -6.25, 26.25, 32.75) || // paddy
     inRect(x, z, -5.75, 10.75, 26.25, 34.5) || // south riverbank
     inRect(x, z, 13.35, 46.8, 31.95, 34.5) || // bare gravel (fringe tufts root north of this)
@@ -3514,14 +3534,14 @@ export function buildWorld(scene: THREE.Scene): World {
   for (let x = -23; x <= 47; x += 3.4) {
     const tx = x + (Math.random() - 0.5) * 0.9;
     const tz = -25.6 - Math.random() * 1.6;
-    if (!clearOfPaths(tx, tz, 1.05)) continue; // paths climb through
+    if (!clearOfPaths(tx, tz, 1.05) || inCropField(tx, tz, 1.05)) continue; // paths climb through
     addTree(tx, tz, 1.2 + Math.random() * 0.5);
   }
   for (const [rowZ, step] of [[-29.3, 3.8], [-32.4, 4.2]] as const) {
     for (let x = -22; x <= 47; x += step) {
       const tx = x + (Math.random() - 0.5) * 1.1;
       const tz = rowZ + (Math.random() - 0.5) * 1.4;
-      if (!clearOfPaths(tx, tz, 1.05)) continue; // paths climb through
+      if (!clearOfPaths(tx, tz, 1.05) || inCropField(tx, tz, 1.05)) continue; // paths climb through
       addTree(tx, tz, 1.25 + Math.random() * 0.5);
     }
   }
@@ -3982,7 +4002,7 @@ export function buildWorld(scene: THREE.Scene): World {
     for (let attempt = 0; attempt < 40; attempt++) {
       sx = i < 150 ? -20.5 + Math.random() * 15 : 24.5 + Math.random() * 8.5;
       sz = -12 + Math.random() * 32;
-      if (clearOfPaths(sx, sz, 0.45)) break;
+      if (clearOfPaths(sx, sz, 0.45) && !inCropField(sx, sz, 0.45)) break;
     }
     susukiBases.push({
       x: sx,
@@ -4452,6 +4472,7 @@ export function buildWorld(scene: THREE.Scene): World {
       const bz = z0 + Math.random() * (z1 - z0);
       const scale = 0.9 + Math.random() * 0.6;
       if (!clearOfPaths(bx, bz, 1.15 * scale)) continue;
+      if (inCropField(bx, bz, 1.15 * scale)) continue; // not in the crop rows
       if (reject && reject(bx, bz)) continue;
       addBush(bx, bz, scale, kind, record);
       return;
@@ -4464,7 +4485,7 @@ export function buildWorld(scene: THREE.Scene): World {
   // East expansion (v0.8.0): thicket across the east forest edge,
   // a loose diagonal thicket line along the old field's east
   // side, and scattered meadow bushes — all clear of the east
-  // path and the east crop field.
+  // path and the crop fields (inCropField in scatterBush).
   for (let i = 0; i < 13; i++) scatterBush(26, 46, -24, -15);
   for (let i = 0; i < 9; i++) {
     const t = i / 8;
@@ -4474,10 +4495,9 @@ export function buildWorld(scene: THREE.Scene): World {
     );
   }
   for (let i = 0; i < 14; i++) {
-    // Not in the east crop field, and clear of the east path
-    // (the old sideways shove could land back on it).
-    scatterBush(24.5, 47, -12, 24, "thicket", true,
-      (bx, bz) => bx > 33.5 && bz > -8.5 && bz < 12.5);
+    // Clear of the east path and the crop fields (the old
+    // sideways shove could land back on the path).
+    scatterBush(24.5, 47, -12, 24, "thicket", true);
   }
   // Undergrowth in the walkable mountain forest. Not recorded as
   // perch surfaces: the thicket singers keep to their established
@@ -5231,7 +5251,7 @@ export function buildWorld(scene: THREE.Scene): World {
   addBroadleaf(28.8, 16.5, 1.0);
   addBroadleaf(35.5, 15.5, 1.1);
   addBroadleaf(43, 20, 1.0);
-  addBroadleaf(46.5, 8, 1.05);
+  addBroadleaf(35, -9.5, 1.05); // north margin (was in the east field)
   addBroadleaf(36, 30.5, 1.0);
   {
     const mesh = new THREE.InstancedMesh(
@@ -5337,12 +5357,12 @@ export function buildWorld(scene: THREE.Scene): World {
     ridgeGeo.setIndex(indices);
     ridgeGeo.computeVertexNormals();
     // Ten rows, three plots each (gaps at the cross paths), plus
-    // the east field (v0.8.0): ten rows, two plots, its north
-    // edge stepping diagonally so the field is not a rectangle.
+    // the east field (v0.8.0, shrunk v0.8.2): seven rows, two
+    // plots, its north edge stepping diagonally.
     const plots: readonly (readonly [number, number])[] = [
       [-8.75, 8], [-0.55, 7.4], [7.25, 7.2],
     ];
-    const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 50);
+    const ridges = new THREE.InstancedMesh(ridgeGeo, ridgeMat, 44);
     const d = new THREE.Object3D();
     let ridgeIdx = 0;
     for (let row = 0; row < 10; row++) {
@@ -5357,10 +5377,10 @@ export function buildWorld(scene: THREE.Scene): World {
         ridgeIdx++;
       }
     }
-    for (let row = 0; row < 10; row++) {
-      const north = -6.8 + row * 0.35; // diagonal north edge
-      for (const [cz, len] of [[(north + 1.6) / 2, 1.6 - north], [6.9, 9]] as const) {
-        d.position.set(34.5 + row * 1.15, 0, cz);
+    for (let row = 0; row < 7; row++) {
+      const north = -4.6 + row * 0.3; // diagonal north edge
+      for (const [cz, len] of [[(north + 1.6) / 2, 1.6 - north], [5.9, 7.4]] as const) {
+        d.position.set(38.2 + row * 1.15, 0, cz);
         d.rotation.set(0, Math.random() < 0.5 ? 0 : Math.PI, 0);
         d.scale.set(0.96 + Math.random() * 0.08, 0.92 + Math.random() * 0.16, len / 8);
         d.updateMatrix();
@@ -5385,10 +5405,10 @@ export function buildWorld(scene: THREE.Scene): World {
   const cropLeaves: CropLeaf[] = [];
   const cropStems: BranchSeg[] = [];
   for (const field of [
-    { x0: 12.9, z0: -12.4, z1: 10.6, cross: [-4.5, 3.4] },
-    { x0: 34.5, z0: -6.4, z1: 11.4, cross: [2.2] },
+    { x0: 12.9, z0: -12.4, z1: 10.6, cross: [-4.5, 3.4], rows: 10 },
+    { x0: 38.2, z0: -4.2, z1: 9.2, cross: [2.2], rows: 7 },
   ] as const) {
-  for (let x = field.x0; x < field.x0 + 10.5; x += 1.15) {
+  for (let x = field.x0; x < field.x0 + field.rows * 1.15; x += 1.15) {
     const rowHue = (Math.random() - 0.5) * 0.02;
     for (let z = field.z0; z < field.z1; z += 1.05) {
       // No plants rooted in the cross paths (where the ridge
@@ -5398,7 +5418,7 @@ export function buildWorld(scene: THREE.Scene): World {
       // perch surfaces go with them; the rest are plenty.
       if (field.cross.some((c) => Math.abs(z - c) < 0.6)) continue;
       // East field's diagonal north edge.
-      if (field.x0 > 30 && z < -6.8 + ((x - 34.5) / 1.15) * 0.35 + 0.4) continue;
+      if (field.x0 > 30 && z < -4.6 + ((x - 38.2) / 1.15) * 0.3 + 0.4) continue;
       const cx = x + (Math.random() - 0.5) * 0.2;
       const cz = z + (Math.random() - 0.5) * 0.3;
       const s = 0.8 + Math.random() * 0.55;
@@ -7565,6 +7585,7 @@ const windowMat = new THREE.MeshStandardMaterial({
   const placeRock = (
     x: number, yOff: number, z: number, r: number, flat: number,
   ): void => {
+    if (inCropField(x, z, r)) return; // no rocks in the crop rows
     rockPlacements.push({
       x,
       y: terrainHeight(x, z) + yOff,
@@ -7589,7 +7610,6 @@ const windowMat = new THREE.MeshStandardMaterial({
     const sx = 24.5 + rockRand() * 22;
     const sz = -14 + rockRand() * 38;
     if (!clearOfPaths(sx, sz, 0.75)) continue;
-    if (sx > 33.5 && sz > -8.5 && sz < 12.5) continue;
     placeRock(sx, 0.12, sz, 0.22 + rockRand() * 0.32, 0.6);
   }
   for (let i = 0; i < 26; i++) {
@@ -7713,7 +7733,7 @@ const windowMat = new THREE.MeshStandardMaterial({
     for (let attempt = 0; attempt < 60; attempt++) {
       lx = -19 + Math.random() * 64;
       lz = -32.5 + Math.random() * 11;
-      if (clearOfPaths(lx, lz, 1.95)) break;
+      if (clearOfPaths(lx, lz, 1.95) && !inCropField(lx, lz, 1.95)) break;
     }
     const log = new THREE.Mesh(
       logGeometries[i % logGeometries.length] as THREE.BufferGeometry,
