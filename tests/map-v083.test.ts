@@ -146,9 +146,10 @@ describe("v0.8.3 paddy terraces", () => {
     expect(inPaddy(mouth[0], mouth[1], 0.3)).toBe(true); // top plot edge
     // The channel bed stands over the meadow on its embankment,
     // banks higher than the bed, all walkable heights.
-    const bed = terrainHeight(-17, 13.45);
-    const bank = terrainHeight(-17, 12.95);
-    expect(distToPaddyChannel(-17, 13.45)).toBeLessThan(0.25);
+    // On the v0.8.4 route (intake moved upstream to the weir).
+    const bed = terrainHeight(-18.2, 12.65);
+    const bank = terrainHeight(-18.02, 12.24);
+    expect(distToPaddyChannel(-18.2, 12.65)).toBeLessThan(0.25);
     expect(bed).toBeGreaterThan(0.35);
     expect(bank).toBeGreaterThan(bed);
   });

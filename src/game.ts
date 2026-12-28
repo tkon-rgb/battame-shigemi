@@ -26,6 +26,7 @@ buildInsect,
 buildPlayer,
 anchorFor,
 buildWorld,
+groundSurfaceAt,
 nightAnchorFor,
 randomAnchor,
 terrainHeight,
@@ -2639,7 +2640,7 @@ export class Game {
         }
       }
       // The 藪 (v0.8.3) needs the 藪漕ぎウェア: without it the
-      // tangled shrubs push the player back to the blob's edge.
+      // tangled vines push the player back to the blob's edge.
       // With it there is no collider inside — the foliage itself
       // blocks the view, and the net still swings.
       if (!this.indoor && !this.equipment.bushwear) {
@@ -2673,7 +2674,10 @@ export class Game {
       const stride = this.sneaking ? 0.55 : 0.9;
       if (this.stepDistance >= stride) {
         this.stepDistance = 0;
-        this.audio.footstep(this.sneaking);
+        this.audio.footstep(
+          this.sneaking,
+          groundSurfaceAt(this.playerPos.x, this.playerPos.z, this.indoor),
+        );
       }
       this.walkPhase += dt * actualSpeed * 2.6;
     }

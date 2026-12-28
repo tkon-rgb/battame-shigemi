@@ -1,4 +1,5 @@
 import { SPECIES, type SpeciesId } from "./species";
+import type { GroundSurface } from "./world";
 
 /**
  * All insect song is real recorded audio (see species credits), played
@@ -599,27 +600,194 @@ export class AudioEngine {
     }
   }
 
-  footstep(sneaking: boolean): void {
+  private stepSide = 1;
+
+  /**
+   * One footstep, synthesized per ground surface (v0.8.4): the
+   * old single bandpassed noise burst sounded the same in the
+   * house, on the path and in the paddy. Each surface is a
+   * short filtered-noise body with its own attack/decay, plus
+   * where the ear expects it a low thump (wood, dirt, mud) or
+   * a scatter of tiny grains (gravel crunch, leaf litter,
+   * water droplets). Feet alternate with a slight pan and
+   * pitch difference, and every step randomises a little, so
+   * a walk never loops one identical sample. Sneaking is
+   * ~1/5 the level with a softer attack. Normal peaks stay
+   * under the old 0.11 so the insect voices stay on top.
+   */
+  footstep(sneaking: boolean, surface: GroundSurface = "grass"): void {
     if (!this.ctx || !this.master) return;
     const ctx = this.ctx;
-    const dur = 0.09;
-    const buffer = ctx.createBuffer(1, ctx.sampleRate * dur, ctx.sampleRate);
+    const master = this.master;
+    const now = ctx.currentTime;
+    this.stepSide = -this.stepSide;
+    const vary = 0.92 + Math.random() * 0.16;
+    const level = (sneaking ? 0.18 : 1) * (0.9 + Math.random() * 0.2);
+
+    interface StepSpec {
+      /** Noise body: filter, duration, attack, peak gain. */
+      type: BiquadFilterType;
+      freq: number;
+      q: number;
+      dur: number;
+      attack: number;
+      gain: number;
+      /** Optional low thump (oscillator pitch drop). */
+      thump?: { from: number; to: number; gain: number; dur: number };
+      /** Optional grain scatter over the body. */
+      grains?: { count: number; freq: number; gain: number; spread: number };
+      /** Filter sweep end (water splash). */
+      sweepTo?: number;
+    }
+    const specs: Record<GroundSurface, StepSpec> = {
+      // Wooden floor: short knock with a hollow body resonance.
+      wood: {
+        type: "bandpass", freq: 620, q: 1.6, dur: 0.11, attack: 0.004,
+        gain: 0.055,
+        thump: { from: 190, to: 110, gain: 0.05, dur: 0.09 },
+      },
+      // Packed dirt path: soft low thud, a little grit on top.
+      dirt: {
+        type: "lowpass", freq: 520, q: 0.7, dur: 0.13, attack: 0.006,
+        gain: 0.075,
+        thump: { from: 120, to: 70, gain: 0.035, dur: 0.08 },
+        grains: { count: 3, freq: 2400, gain: 0.008, spread: 0.05 },
+      },
+      // Grass: no thump, a soft rustle that swells and fades.
+      grass: {
+        type: "bandpass", freq: 1900, q: 0.55, dur: 0.22, attack: 0.045,
+        gain: 0.038,
+        grains: { count: 4, freq: 3400, gain: 0.005, spread: 0.14 },
+      },
+      // Shallow water: splash body sweeping down, droplets after.
+      water: {
+        type: "bandpass", freq: 1500, q: 0.9, dur: 0.26, attack: 0.012,
+        gain: 0.06, sweepTo: 650,
+        grains: { count: 6, freq: 2600, gain: 0.012, spread: 0.2 },
+      },
+      // Mud / levee: low squelch, slow attack, no brightness.
+      mud: {
+        type: "lowpass", freq: 380, q: 0.8, dur: 0.2, attack: 0.03,
+        gain: 0.07,
+        thump: { from: 95, to: 55, gain: 0.04, dur: 0.12 },
+      },
+      // Gravel: bright crunch of many small stones.
+      gravel: {
+        type: "highpass", freq: 1500, q: 0.7, dur: 0.16, attack: 0.005,
+        gain: 0.045,
+        grains: { count: 9, freq: 3200, gain: 0.016, spread: 0.11 },
+      },
+      // Leaf litter: dry rustle-crunch, mid-high and papery.
+      litter: {
+        type: "bandpass", freq: 2400, q: 0.6, dur: 0.2, attack: 0.02,
+        gain: 0.042,
+        grains: { count: 7, freq: 3800, gain: 0.01, spread: 0.13 },
+      },
+      // 藪 tangle: leaves and vines pushed aside, longer rustle.
+      bush: {
+        type: "bandpass", freq: 2100, q: 0.5, dur: 0.3, attack: 0.06,
+        gain: 0.04,
+        grains: { count: 6, freq: 3600, gain: 0.008, spread: 0.2 },
+      },
+      // Tilled crop soil: between dirt and mud, very soft.
+      soil: {
+        type: "lowpass", freq: 440, q: 0.7, dur: 0.15, attack: 0.012,
+        gain: 0.06,
+        thump: { from: 105, to: 65, gain: 0.03, dur: 0.09 },
+      },
+    };
+    const spec = specs[surface];
+
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = this.stepSide * 0.12;
+    pan.connect(master);
+
+    // Noise body with a shaped envelope baked into the buffer:
+    // attack ramp, then exponential-ish decay. A one-pole
+    // smoothing pass takes the white-noise hiss off the top
+    // before filtering, which is most of "natural" here.
+    const dur = spec.dur * (sneaking ? 1.25 : 1);
+    const buffer = ctx.createBuffer(
+      1, Math.max(1, Math.floor(ctx.sampleRate * dur)), ctx.sampleRate,
+    );
     const data = buffer.getChannelData(0);
+    const attackN = Math.max(1, spec.attack * (sneaking ? 2.2 : 1) * ctx.sampleRate);
+    let smooth = 0;
     for (let i = 0; i < data.length; i++) {
-      data[i] = (Math.random() * 2 - 1) * (1 - i / data.length);
+      const white = Math.random() * 2 - 1;
+      smooth += (white - smooth) * 0.32;
+      const attack = Math.min(1, i / attackN);
+      const decay = Math.pow(1 - i / data.length, 1.7);
+      data[i] = smooth * 1.9 * attack * decay;
     }
     const source = ctx.createBufferSource();
     source.buffer = buffer;
     const filter = ctx.createBiquadFilter();
-    filter.type = "bandpass";
-    filter.frequency.value = sneaking ? 900 : 1400;
-    filter.Q.value = 0.8;
+    filter.type = spec.type;
+    const freq = spec.freq * vary * (sneaking ? 0.85 : 1) *
+      (this.stepSide > 0 ? 1.03 : 0.97);
+    filter.frequency.setValueAtTime(freq, now);
+    if (spec.sweepTo) {
+      filter.frequency.exponentialRampToValueAtTime(
+        spec.sweepTo * vary, now + dur * 0.8,
+      );
+    }
+    filter.Q.value = spec.q;
     const gain = ctx.createGain();
-    gain.gain.value = sneaking ? 0.015 : 0.11;
+    gain.gain.value = spec.gain * level;
     source.connect(filter);
     filter.connect(gain);
-    gain.connect(this.master);
-    source.start();
+    gain.connect(pan);
+    source.start(now);
+
+    if (spec.thump) {
+      const osc = ctx.createOscillator();
+      osc.type = "sine";
+      osc.frequency.setValueAtTime(spec.thump.from * vary, now);
+      osc.frequency.exponentialRampToValueAtTime(
+        spec.thump.to * vary, now + spec.thump.dur,
+      );
+      const thumpGain = ctx.createGain();
+      thumpGain.gain.setValueAtTime(0, now);
+      thumpGain.gain.linearRampToValueAtTime(
+        spec.thump.gain * level, now + (sneaking ? 0.02 : 0.006),
+      );
+      thumpGain.gain.exponentialRampToValueAtTime(
+        0.0001, now + spec.thump.dur,
+      );
+      osc.connect(thumpGain);
+      thumpGain.connect(pan);
+      osc.start(now);
+      osc.stop(now + spec.thump.dur + 0.02);
+    }
+
+    if (spec.grains) {
+      const { count, freq: grainFreq, gain: grainGain, spread } = spec.grains;
+      for (let i = 0; i < count; i++) {
+        const at = now + Math.random() * spread * (sneaking ? 1.3 : 1);
+        const gDur = 0.018 + Math.random() * 0.03;
+        const gBuffer = ctx.createBuffer(
+          1, Math.max(1, Math.floor(ctx.sampleRate * gDur)), ctx.sampleRate,
+        );
+        const gData = gBuffer.getChannelData(0);
+        for (let j = 0; j < gData.length; j++) {
+          gData[j] = (Math.random() * 2 - 1) *
+            Math.sin((Math.PI * j) / gData.length);
+        }
+        const gSource = ctx.createBufferSource();
+        gSource.buffer = gBuffer;
+        const gFilter = ctx.createBiquadFilter();
+        gFilter.type = "bandpass";
+        gFilter.frequency.value = grainFreq * (0.75 + Math.random() * 0.6);
+        gFilter.Q.value = 1.1;
+        const gGain = ctx.createGain();
+        gGain.gain.value = grainGain * level * (0.6 + Math.random() * 0.8);
+        gSource.connect(gFilter);
+        gFilter.connect(gGain);
+        gGain.connect(pan);
+        gSource.start(at);
+      }
+    }
   }
 
   netWhoosh(): void {

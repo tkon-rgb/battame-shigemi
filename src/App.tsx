@@ -36,7 +36,7 @@ import {
 } from "./tools";
 
 /** Shown on the title screen; bump on every published change. */
-const APP_VERSION = "0.8.3";
+const APP_VERSION = "0.8.4";
 
 
 /**
@@ -2333,7 +2333,7 @@ export function App() {
         {/* Zukan */}
         {zukanOpen && (
           <div className="absolute inset-0 z-30 panel-scroll overflow-y-auto bg-[#141a33]/96 px-4 pb-safe backdrop-blur">
-            <div className="mx-auto w-full max-w-2xl landscape:max-w-3xl">
+            <div className="zukan-wrap mx-auto w-full max-w-2xl landscape:max-w-3xl">
               <div className="sticky top-0 z-10 -mx-4 flex items-center justify-between bg-[#141a33] px-4 pb-2 pt-safe-or-4">
                 <h2 className="text-xl font-bold">
                   図鑑

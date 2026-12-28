@@ -557,6 +557,132 @@ body {
   }
 }
 
+/* Tall landscape (tablet, desktop window): the height is over
+   the 560px phone breakpoint, so the card used to fall back to
+   the portrait stack capped at 32rem with a 7rem photo band —
+   a small picture marooned on a big screen (v0.8.4 report).
+   Use the same photo | info | actions grid as the landscape
+   phone, scaled to the screen: the photo column grows with
+   the viewport and the frame height follows dvh, so a tablet
+   shows the insect at several times the old size. The zukan
+   widens and its photo frame grows the same way. Portrait and
+   the ≤560px landscape layouts are untouched. */
+@media (orientation: landscape) and (min-height: 561px) {
+  .catch-overlay {
+    align-items: center;
+    padding: 1rem;
+  }
+  .catch-card {
+    display: grid;
+    grid-template-columns: minmax(0, 1.35fr) minmax(19rem, 1fr) 10rem;
+    grid-template-areas:
+      "photo kicker actions"
+      "photo name actions"
+      "photo sci actions"
+      "photo morph actions"
+      "photo stats actions"
+      "photo points actions"
+      "photo song actions"
+      "photo audio actions"
+      "photo credit actions"
+      "photo-credit error actions";
+    column-gap: 1rem;
+    row-gap: 0.25rem;
+    align-content: start;
+    width: min(96vw, 72rem);
+    max-width: none;
+    max-height: calc(100dvh - 2rem);
+    padding: 1.25rem 1.5rem;
+  }
+  .catch-card .catch-photo {
+    grid-area: photo;
+    height: auto;
+    min-height: clamp(19rem, 54dvh, 34rem);
+    margin-top: 0;
+  }
+  .catch-card .catch-photo-credit {
+    grid-area: photo-credit;
+    margin-top: 0.375rem;
+    text-align: left;
+  }
+  .catch-card .catch-kicker {
+    grid-area: kicker;
+  }
+  .catch-card .catch-name {
+    grid-area: name;
+    margin-top: 0;
+    font-size: clamp(1.5rem, 3.2dvh, 2rem);
+    line-height: 1.25;
+  }
+  .catch-card .catch-sci {
+    grid-area: sci;
+  }
+  .catch-card .catch-morph {
+    grid-area: morph;
+  }
+  .catch-card .catch-stats {
+    grid-area: stats;
+  }
+  .catch-card .catch-points {
+    grid-area: points;
+  }
+  .catch-card .catch-song {
+    grid-area: song;
+  }
+  .catch-card .catch-audio {
+    grid-area: audio;
+  }
+  .catch-card .catch-credit {
+    grid-area: credit;
+  }
+  .catch-card .catch-error {
+    grid-area: error;
+  }
+  .catch-card .catch-actions {
+    grid-area: actions;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.625rem;
+    margin-top: 0;
+    min-height: 0;
+  }
+  .catch-card .catch-actions button {
+    width: 100%;
+  }
+  .catch-card .catch-swap {
+    justify-content: flex-start;
+    overflow-y: auto;
+  }
+  .zukan-wrap {
+    max-width: min(94vw, 64rem);
+  }
+  .zukan-photo {
+    height: clamp(21rem, 52dvh, 36rem);
+  }
+}
+
+/* Narrow tall landscape (small tablet / split window): three
+   columns would crush the info, so keep the stack but let the
+   photo band grow with the screen instead of the fixed 7rem. */
+@media (orientation: landscape) and (min-height: 561px) and (max-width: 820px) {
+  .catch-card {
+    display: block;
+    width: min(94vw, 36rem);
+  }
+  .catch-card .catch-photo {
+    height: clamp(15rem, 42dvh, 24rem);
+    min-height: 0;
+    margin-top: 0.75rem;
+  }
+  .catch-card .catch-actions {
+    flex-direction: row;
+  }
+  .zukan-photo {
+    height: clamp(16rem, 44dvh, 26rem);
+  }
+}
+
 /* First-person mouse look without pointer lock: hide the cursor
    over the whole game (buttons included) so it reads as FPS; Esc
    frees the mouse and brings the cursor back. */
