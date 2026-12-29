@@ -2089,7 +2089,7 @@ export const SPECIES: Species[] = [
     voiceTail: 0.12,
     audioUrl: tsukutsukuAudio,
     credit:
-      "録音：Σ64（Wikimedia Commons）／ CC BY 3.0（全長使用・形式変換・音量調整あり）",
+      "録音：The Nature Box（Wikimedia Commons）／ CC BY 4.0（切り取り・形式変換・音量調整あり）",
     photoUrl: tsukutsukuPhoto,
     photoCredit: "写真：Alpsdake（Wikimedia Commons）／ CC BY-SA 4.0（縮小あり）",
     colors: { body: "#6e7a6a", wing: "#c8ccc0", accent: "#3a3a34" },

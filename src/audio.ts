@@ -645,9 +645,10 @@ export class AudioEngine {
   createVoice(id: SpeciesId): Voice | null {
     const buffer = this.buffers.get(id);
     if (!buffer || !this.ctx || !this.master) return null;
-    // ツクツクボウシ (v0.8.5) sings the full 36s chorus —
-    // intro ジーー, the オーシンツクツク repeats, the
-    // ウィヨース turn and the closing ジーー — so it does
+    // ツクツクボウシ (v0.8.7 recording, ~19s) sings a
+    // phrase with a beginning and an end — the
+    // オーシンツクツク repeats, the ウィヨース turn and
+    // the closing ジーー — so it does
     // not loop seamlessly like the continuous songs: each
     // individual starts at a random point in the chorus
     // and rests a few seconds between choruses, the way
@@ -1438,7 +1439,7 @@ export class Voice {
   private buffer: AudioBuffer;
   /** Rest between choruses in seconds [min, max], or
    *  undefined for the seamless loop every other species
-   *  uses (ツクツクボウシ's full chorus, v0.8.5). */
+   *  uses (ツクツクボウシ's phrased song, v0.8.5). */
   private loopGap: readonly [number, number] | undefined;
   private restartTimer: number | undefined = undefined;
   private stopped = false;
@@ -1464,9 +1465,9 @@ export class Voice {
     this.gain.connect(this.panner);
     this.panner.connect(destination);
     // Random start offset so individuals of a species don't
-    // sing in unison — for the 36s ツクツクボウシ chorus
+    // sing in unison — for the ~19s ツクツクボウシ phrase
     // this also means each singer is at a different point
-    // of the song (intro, repeats, ウィヨース, closing).
+    // of the song (repeats, ウィヨース, closing).
     this.startSegment(Math.random() * buffer.duration);
   }
 
