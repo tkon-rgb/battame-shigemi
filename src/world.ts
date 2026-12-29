@@ -37,6 +37,40 @@ export const MAP_HALF = 30;
 export const PLAY = { x0: -21.6, x1: 48.0, z0: -33.5, z1: 34.0 };
 
 /**
+ * Nearest point of the river's waterline (v0.8.6, for the
+ * ambient river sound): the river wraps the west and south
+ * ground edges (GROUND x0 -24.2 / z1 36.6, with the shoreline
+ * meander wandering a few decimetres around them), so two
+ * straight segments are close enough for a sound that only
+ * needs "how far, and which way". The east has no river
+ * since v0.8.0, so the east forest hears it faintly from
+ * the south, across the whole satoyama.
+ */
+export function riverNearest(
+  x: number,
+  z: number,
+): { x: number; z: number; dist: number } {
+  const segments: readonly (readonly [number, number, number, number])[] = [
+    [-24.4, -35.8, -24.4, 36.4], // west river
+    [-24.4, 36.4, 50.5, 36.4], // south river
+  ];
+  let best = { x: -24.4, z, dist: Infinity };
+  for (const [ax, az, bx, bz] of segments) {
+    const dx = bx - ax;
+    const dz = bz - az;
+    const t = Math.min(
+      1,
+      Math.max(0, ((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz)),
+    );
+    const px = ax + dx * t;
+    const pz = az + dz * t;
+    const dist = Math.hypot(x - px, z - pz);
+    if (dist < best.dist) best = { x: px, z: pz, dist };
+  }
+  return best;
+}
+
+/**
  * v0.8.0 map expansion: the satoyama grew eastward (playable
  * width 45.6m -> 69.6m, area ~1.53x) and the east river is gone
  * — the river now wraps only the west and south, while the east

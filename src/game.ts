@@ -1,5 +1,5 @@
 import * as THREE from "three";
-import { AudioEngine, type Voice } from "./audio";
+import { AudioEngine, ambientMix, type Voice } from "./audio";
 import {
 SHAKE_PERCH,
 activeWindows,
@@ -28,6 +28,7 @@ buildPlayer,
 anchorFor,
 buildWorld,
 groundSurfaceAt,
+riverNearest,
 nightAnchorFor,
 randomAnchor,
 terrainHeight,
@@ -163,9 +164,10 @@ function voiceVolume(sp: Species, dist: number): number {
  * While the catch card is up, the surrounding song keeps playing
  * but ducked to this fraction of its field level: full volume
  * behind the card was too much (2026-12-17 player feedback), and
- * silence felt dead, so it stays as a quiet backdrop. Only the
- * insect voices scale — the card's own clip playback and the
- * catch chime stay at full level.
+ * silence felt dead, so it stays as a quiet backdrop. The
+ * insect voices and (v0.8.6) the ambient bed scale — the
+ * card's own clip playback and the catch chime stay at full
+ * level.
  */
 const CATCH_CARD_VOICE_SCALE = 0.25;
 
@@ -1302,6 +1304,7 @@ export class Game {
       for (const insect of this.insects) {
         insect.voice?.update(0, 0, 16000, 0.2);
       }
+      this.audio.silenceAmbient();
     }
   }
 
@@ -2257,6 +2260,7 @@ export class Game {
     this.updateEnvironment(wdt);
     this.updatePlayer(wdt);
     this.updateInsects(wdt);
+    this.updateAmbientSound();
     this.updateCatchSequence(dt);
     this.updateBurst(dt);
     this.updateTreeShake(dt);
@@ -3837,6 +3841,42 @@ export class Game {
       if (insect.state === "gone" || insect.state === "caught") continue;
       this.updateVoice(insect, dt, false, false, CATCH_CARD_VOICE_SCALE);
     }
+    // The ambient bed ducks with the voices behind the card.
+    this.updateAmbientSound(CATCH_CARD_VOICE_SCALE);
+  }
+
+  /**
+   * The synthesized ambient bed (v0.8.6): wind, the river
+   * (louder and panned toward the water as the player nears
+   * the bank), and a directionless distant-insect haze, so a
+   * singer falling silent no longer takes the whole soundscape
+   * with it. Pan uses the same screen/head basis as the
+   * insect voices. Indoors the mix itself drops and muffles;
+   * the catch card passes its duck scale through.
+   */
+  private updateAmbientSound(scale = 1): void {
+    const river = riverNearest(this.playerPos.x, this.playerPos.z);
+    const dx = river.x - this.playerPos.x;
+    const dz = river.z - this.playerPos.z;
+    const dist = Math.hypot(dx, dz) || 1;
+    const nx = dx / dist;
+    const nz = dz / dist;
+    const headFwdX = Math.sin(this.lookYaw);
+    const headFwdZ = Math.cos(this.lookYaw);
+    const headRight = nx * -headFwdZ + nz * headFwdX;
+    const right = THREE.MathUtils.lerp(nx, headRight, this.lookBlend);
+    this.audio.updateAmbient(
+      ambientMix({
+        clockMin: this.clockMin,
+        sunriseMin: sunriseMin(this.dayOfYear),
+        sunsetMin: sunsetMin(this.dayOfYear),
+        dayOfYear: this.dayOfYear,
+        riverDist: river.dist,
+        indoor: this.indoor,
+        scale,
+      }),
+      THREE.MathUtils.clamp(right * 0.85, -1, 1),
+    );
   }
 
   private updateInsects(dt: number): void {

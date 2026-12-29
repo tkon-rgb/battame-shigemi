@@ -4,9 +4,99 @@ import type { GroundSurface } from "./world";
 /**
  * All insect song is real recorded audio (see species credits), played
  * through per-individual gain / stereo-pan / lowpass nodes so direction
- * and distance can be judged by ear. Only footsteps and the net whoosh
- * are synthesized.
+ * and distance can be judged by ear. Footsteps, the net whoosh and
+ * (v0.8.6) the ambient bed are synthesized.
  */
+
+/** What the ambient bed needs to know about the moment. */
+export interface AmbientInput {
+  /** Clock minutes 0..1440. */
+  clockMin: number;
+  sunriseMin: number;
+  sunsetMin: number;
+  dayOfYear: number;
+  /** Metres to the river's waterline (world.riverNearest). */
+  riverDist: number;
+  indoor: boolean;
+  /** Overall scale: 1 in the field, 0.25 behind the catch card. */
+  scale: number;
+}
+
+/**
+ * Nominal gains for the three ambient layers plus the bus
+ * muffling. The noise buffers are RMS-normalised to 0.5, so a
+ * gain of 0.02 is about -40dBFS RMS before filtering — well
+ * under a singing insect a few metres off (voice gain
+ * 0.25-0.5 there) and under the footstep peaks, which is the
+ * point: the bed fills the silence a stopped singer leaves
+ * (its recording's own wind/room tone used to vanish with it,
+ * 2026-12-29 player report) without masking the faint,
+ * distant voices the player localises by ear. It is not part
+ * of the footstep-masking model either — that stays a volume
+ * dip on the voices themselves.
+ */
+export interface AmbientMix {
+  wind: number;
+  river: number;
+  distant: number;
+  /** Centre of the distant-insect shimmer: cicada haze by
+   *  day, lower cricket haze by night. */
+  distantHz: number;
+  /** Ambient bus lowpass: open outdoors, wall-muffled indoors. */
+  muffleHz: number;
+}
+
+const smooth01 = (t: number): number => {
+  const c = Math.min(1, Math.max(0, t));
+  return c * c * (3 - 2 * c);
+};
+
+/**
+ * Ambient balance by hour and season (v0.8.6). Day is wind
+ * and river with a thin cicada haze in high summer; night
+ * drops the wind and lets the river carry, with a faint
+ * cricket haze that peaks toward autumn; dawn and dusk thin
+ * everything out a little (the twilight singers own those
+ * minutes). Autumn wind picks up slightly as the insect
+ * haze fades. Indoors the whole bed drops to about an
+ * eighth and muffles, as if through the house wall.
+ */
+export function ambientMix(input: AmbientInput): AmbientMix {
+  const { clockMin, sunriseMin, sunsetMin, dayOfYear } = input;
+  const daylight =
+    smooth01((clockMin - (sunriseMin - 20)) / 80) *
+    (1 - smooth01((clockMin - (sunsetMin - 40)) / 80));
+  const twilight = Math.min(
+    1,
+    Math.exp(-Math.pow((clockMin - sunriseMin) / 45, 2)) +
+      Math.exp(-Math.pow((clockMin - sunsetMin) / 45, 2)),
+  );
+  const thin = 1 - 0.4 * twilight;
+  const autumn = smooth01((dayOfYear - 240) / 70);
+  const summerHaze = Math.exp(-Math.pow((dayOfYear - 232) / 38, 2));
+  const autumnHaze = Math.exp(-Math.pow((dayOfYear - 258) / 45, 2));
+
+  const wind = (0.016 + 0.013 * daylight) * (0.85 + 0.3 * autumn) * thin;
+  // River: full at the bank, a presence at the house (~11m
+  // from the south water), barely there in the east forest.
+  const river =
+    (0.034 / (1 + Math.pow(Math.max(0, input.riverDist) / 9, 1.6))) *
+    (0.9 + 0.25 * (1 - daylight)) *
+    (1 - 0.25 * twilight);
+  const distantDay = 0.0065 * (0.35 + 0.65 * summerHaze);
+  const distantNight = 0.0045 * (0.4 + 0.6 * autumnHaze);
+  const distant =
+    (distantNight + (distantDay - distantNight) * daylight) * thin;
+
+  const level = input.scale * (input.indoor ? 0.12 : 1);
+  return {
+    wind: wind * level,
+    river: river * level,
+    distant: distant * level,
+    distantHz: 4200 + 1400 * daylight,
+    muffleHz: input.indoor ? 850 : 16000,
+  };
+}
 export class AudioEngine {
   private ctx: AudioContext | null = null;
   private master: GainNode | null = null;
@@ -16,6 +106,8 @@ export class AudioEngine {
   private loadPromise: Promise<void> | null = null;
   private clipSource: AudioBufferSourceNode | null = null;
   private clipGain: GainNode | null = null;
+  /** Synthesized ambient bed (v0.8.6), rebuilt with the graph. */
+  private ambient: AmbientNodes | null = null;
 
   /** Fired after the context was rebuilt; voices must be re-attached. */
   onGraphRebuilt: (() => void) | null = null;
@@ -86,6 +178,7 @@ export class AudioEngine {
     window.clearTimeout(this.returnCheckTimer);
     this.clearAutoRetries();
     this.stopClip();
+    this.stopAmbient();
   }
 
   /** Context state for the sound-position debug readout. */
@@ -329,6 +422,7 @@ export class AudioEngine {
     comp.ratio.value = 6;
     this.master.connect(comp);
     comp.connect(ctx.destination);
+    this.ambient = createAmbientNodes(ctx, this.master);
     ctx.addEventListener("statechange", () => {
       if (this.ctx !== ctx || ctx.state === "running") return;
       if (this.wasHidden || document.visibilityState === "hidden") {
@@ -499,6 +593,7 @@ export class AudioEngine {
     const old = this.ctx;
     this.ctx = null;
     this.master = null;
+    this.ambient = null; // sources die with the old context
     this.buffers.clear();
     this.loadPromise = null;
     if (old) {
@@ -1078,6 +1173,260 @@ export class AudioEngine {
     if (!this.ctx || !this.master) return;
     this.master.gain.setTargetAtTime(muted ? 0 : 0.9, this.ctx.currentTime, 0.1);
   }
+
+  /**
+   * Drive the ambient bed (v0.8.6). Called every frame from
+   * the game loop (and from the catch-card voice update, with
+   * the ducked mix), so hour, season, river distance and the
+   * indoor wall all ease continuously; the long time constant
+   * keeps every transition slower than the ear can track.
+   * riverPan follows the same screen/head basis as the insect
+   * voices, so the river sits where the eye puts it.
+   */
+  updateAmbient(mix: AmbientMix, riverPan: number): void {
+    if (!this.ctx || !this.ambient) return;
+    const a = this.ambient;
+    const now = this.ctx.currentTime;
+    const tau = 0.6;
+    for (const [gain, depth] of a.windGains) {
+      // Two decorrelated channels; 0.75 each keeps the pair's
+      // power near the nominal single gain.
+      gain.gain.setTargetAtTime(mix.wind * 0.75, now, tau);
+      depth.gain.setTargetAtTime(mix.wind * 0.75 * 0.35, now, tau);
+    }
+    a.riverGain.gain.setTargetAtTime(mix.river, now, tau);
+    a.riverHissGain.gain.setTargetAtTime(mix.river * 0.3, now, tau);
+    for (const depth of a.riverDepths) {
+      depth.gain.setTargetAtTime(mix.river * 0.16, now, tau);
+    }
+    a.riverPan.pan.setTargetAtTime(
+      Math.max(-1, Math.min(1, riverPan)),
+      now,
+      tau,
+    );
+    a.distantGain.gain.setTargetAtTime(mix.distant, now, tau);
+    a.distantDepth.gain.setTargetAtTime(mix.distant * 0.4, now, tau);
+    a.distantFilter.frequency.setTargetAtTime(mix.distantHz, now, 2);
+    a.muffle.frequency.setTargetAtTime(mix.muffleHz, now, 0.4);
+  }
+
+  /** Plain pause (zukan, shop, title): the bed falls silent
+   *  with the voices. The catch card does not come through
+   *  here — it ducks via updateAmbient instead. */
+  silenceAmbient(): void {
+    if (!this.ctx || !this.ambient) return;
+    const a = this.ambient;
+    const now = this.ctx.currentTime;
+    for (const [gain, depth] of a.windGains) {
+      gain.gain.setTargetAtTime(0, now, 0.3);
+      depth.gain.setTargetAtTime(0, now, 0.3);
+    }
+    a.riverGain.gain.setTargetAtTime(0, now, 0.3);
+    a.riverHissGain.gain.setTargetAtTime(0, now, 0.3);
+    for (const depth of a.riverDepths) {
+      depth.gain.setTargetAtTime(0, now, 0.3);
+    }
+    a.distantGain.gain.setTargetAtTime(0, now, 0.3);
+    a.distantDepth.gain.setTargetAtTime(0, now, 0.3);
+  }
+
+  private stopAmbient(): void {
+    if (!this.ambient) return;
+    for (const source of this.ambient.sources) {
+      try {
+        source.stop();
+      } catch {
+        /* already stopped */
+      }
+      source.disconnect();
+    }
+    this.ambient = null;
+  }
+}
+
+interface AmbientNodes {
+  sources: AudioScheduledSourceNode[];
+  muffle: BiquadFilterNode;
+  /** [channel gain, its slow-swell LFO depth] per ear. */
+  windGains: [GainNode, GainNode][];
+  riverGain: GainNode;
+  riverHissGain: GainNode;
+  riverDepths: GainNode[];
+  riverPan: StereoPannerNode;
+  distantGain: GainNode;
+  distantDepth: GainNode;
+  distantFilter: BiquadFilterNode;
+}
+
+/**
+ * Pinkish noise, RMS-normalised to 0.5, looped seamlessly:
+ * the last 0.4s crossfades into the head so the loop point
+ * never clicks. Pink (not white) because every ambient
+ * layer here is a low, soft bed — white noise through these
+ * filters still hisses like a recording of static.
+ */
+function ambientNoiseBuffer(ctx: AudioContext, seconds: number): AudioBuffer {
+  const n = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(1, n, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  // Paul Kellet's pink-noise filter approximation.
+  let b0 = 0, b1 = 0, b2 = 0;
+  for (let i = 0; i < n; i++) {
+    const white = Math.random() * 2 - 1;
+    b0 = 0.99765 * b0 + white * 0.099046;
+    b1 = 0.963 * b1 + white * 0.2965164;
+    b2 = 0.57 * b2 + white * 1.0526913;
+    data[i] = b0 + b1 + b2 + white * 0.1848;
+  }
+  const fade = Math.floor(ctx.sampleRate * 0.4);
+  for (let i = 0; i < fade; i++) {
+    const t = i / fade;
+    const tail = n - fade + i;
+    data[tail] = data[tail]! * (1 - t) + data[i]! * t;
+  }
+  let sum = 0;
+  for (let i = 0; i < n; i++) sum += data[i]! * data[i]!;
+  const rms = Math.sqrt(sum / n) || 1;
+  const scale = 0.5 / rms;
+  for (let i = 0; i < n; i++) data[i] = data[i]! * scale;
+  return buffer;
+}
+
+function loopingNoise(ctx: AudioContext, seconds: number): AudioBufferSourceNode {
+  const source = ctx.createBufferSource();
+  source.buffer = ambientNoiseBuffer(ctx, seconds);
+  source.loop = true;
+  return source;
+}
+
+function lfo(
+  ctx: AudioContext,
+  hz: number,
+  destination: AudioParam,
+): [OscillatorNode, GainNode] {
+  const osc = ctx.createOscillator();
+  osc.type = "sine";
+  osc.frequency.value = hz;
+  const depth = ctx.createGain();
+  depth.gain.value = 0;
+  osc.connect(depth);
+  depth.connect(destination);
+  osc.start();
+  return [osc, depth];
+}
+
+/**
+ * The ambient bed (v0.8.6), all synthesized: wind is two
+ * decorrelated lowpassed noise channels swelling slowly out
+ * of phase; the river is bandpassed noise with a hiss edge,
+ * panned toward the water; the distant-insect layer is a
+ * diffuse high shimmer with a shallow fast tremolo, kept
+ * directionless on purpose so it can never be mistaken for
+ * a singer to localise. Everything starts silent — the game
+ * loop drives the levels through updateAmbient, and the
+ * title / plain pauses keep it at zero.
+ */
+function createAmbientNodes(
+  ctx: AudioContext,
+  master: GainNode,
+): AmbientNodes {
+  const sources: AudioScheduledSourceNode[] = [];
+  const muffle = ctx.createBiquadFilter();
+  muffle.type = "lowpass";
+  muffle.frequency.value = 16000;
+  muffle.connect(master);
+
+  // Wind: leaves and grass in a slow, uneven swell.
+  const windGains: [GainNode, GainNode][] = [];
+  for (const [panValue, swellHz, seconds] of [
+    [-0.55, 0.07, 9],
+    [0.55, 0.11, 11],
+  ] as const) {
+    const source = loopingNoise(ctx, seconds);
+    const filter = ctx.createBiquadFilter();
+    filter.type = "lowpass";
+    filter.frequency.value = 480;
+    filter.Q.value = 0.4;
+    const gain = ctx.createGain();
+    gain.gain.value = 0;
+    const pan = ctx.createStereoPanner();
+    pan.pan.value = panValue;
+    source.connect(filter);
+    filter.connect(gain);
+    gain.connect(pan);
+    pan.connect(muffle);
+    source.start();
+    sources.push(source);
+    const [osc, depth] = lfo(ctx, swellHz, gain.gain);
+    sources.push(osc);
+    // The filter breathes with the swell, a little behind it.
+    const [filterOsc, filterDepth] = lfo(ctx, swellHz * 0.83, filter.frequency);
+    filterDepth.gain.value = 160;
+    sources.push(filterOsc);
+    windGains.push([gain, depth]);
+  }
+
+  // River: a midrange rush plus a thin hiss on top, both
+  // breathing slowly as the current works over the shallows.
+  const riverSource = loopingNoise(ctx, 7);
+  const riverFilter = ctx.createBiquadFilter();
+  riverFilter.type = "bandpass";
+  riverFilter.frequency.value = 1050;
+  riverFilter.Q.value = 0.45;
+  const riverGain = ctx.createGain();
+  riverGain.gain.value = 0;
+  const riverHiss = ctx.createBiquadFilter();
+  riverHiss.type = "highpass";
+  riverHiss.frequency.value = 2600;
+  const riverHissGain = ctx.createGain();
+  riverHissGain.gain.value = 0;
+  const riverPan = ctx.createStereoPanner();
+  riverSource.connect(riverFilter);
+  riverFilter.connect(riverGain);
+  riverGain.connect(riverPan);
+  riverSource.connect(riverHiss);
+  riverHiss.connect(riverHissGain);
+  riverHissGain.connect(riverPan);
+  riverPan.connect(muffle);
+  riverSource.start();
+  sources.push(riverSource);
+  const riverDepths: GainNode[] = [];
+  for (const hz of [0.23, 0.061]) {
+    const [osc, depth] = lfo(ctx, hz, riverGain.gain);
+    sources.push(osc);
+    riverDepths.push(depth);
+  }
+
+  // Distant insects: no direction, no pulse to follow —
+  // just the sense that the satoyama is full of singers
+  // beyond the ones being hunted.
+  const distantSource = loopingNoise(ctx, 6);
+  const distantFilter = ctx.createBiquadFilter();
+  distantFilter.type = "bandpass";
+  distantFilter.frequency.value = 5200;
+  distantFilter.Q.value = 0.5;
+  const distantGain = ctx.createGain();
+  distantGain.gain.value = 0;
+  distantSource.connect(distantFilter);
+  distantFilter.connect(distantGain);
+  distantGain.connect(muffle);
+  distantSource.start();
+  sources.push(distantSource);
+  const [tremOsc, distantDepth] = lfo(ctx, 11, distantGain.gain);
+  sources.push(tremOsc);
+
+  return {
+    sources,
+    muffle,
+    windGains,
+    riverGain,
+    riverHissGain,
+    riverDepths,
+    riverPan,
+    distantGain,
+    distantDepth,
+    distantFilter,
+  };
 }
 
 export class Voice {
